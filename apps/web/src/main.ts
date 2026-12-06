@@ -15,6 +15,7 @@ import {
   savablePaths,
 } from "./editor.ts";
 import { type FillState, type ShownTrace, TraceMap, UNSAVED_COLOR, type VertexInfo } from "./map.ts";
+import { selectionButtons } from "./selection.ts";
 import "./style.css";
 
 // A second click this close to the last point ends the path (this is how double-click works).
@@ -296,11 +297,17 @@ async function showList(error?: string) {
     <header class="bar"><h1>Traces</h1>
       <button class="primary" data-testid="new-trace">New trace</button></header>
     <p class="muted" data-testid="selection-totals" hidden></p>
-    <div class="row"><button data-testid="fit-selection" disabled>Fit to selection</button></div>
+    <div class="row">
+      <button data-testid="fit-selection" disabled>Fit to selection</button>
+      <button data-testid="select-all" disabled>Select all</button>
+      <button data-testid="deselect-all" disabled>Deselect all</button>
+    </div>
     <p class="error" data-testid="list-error" role="alert">${error ? esc(error) : ""}</p>
     <ul class="traces" data-testid="trace-list"><li class="muted">Loading…</li></ul>`;
   $<HTMLButtonElement>("[data-testid=new-trace]").onclick = () => go("#/new");
   $<HTMLButtonElement>("[data-testid=fit-selection]").onclick = fitSelection;
+  $<HTMLButtonElement>("[data-testid=select-all]").onclick = () => setAll(true);
+  $<HTMLButtonElement>("[data-testid=deselect-all]").onclick = () => setAll(false);
   let traces: TraceSummary[];
   try {
     traces = await api.list();
@@ -332,7 +339,7 @@ async function showList(error?: string) {
     : `<li class="muted">No traces yet. Click "New trace" to draw one.</li>`;
   list.onchange = onListChange;
   list.oninput = onListInput;
-  updateFitButton();
+  updateSelectionButtons();
   updateTotals();
   showSelection(false);
 }
@@ -368,9 +375,30 @@ async function updateTotals() {
   }
 }
 
-function updateFitButton() {
-  const fit = panel.querySelector<HTMLButtonElement>("[data-testid=fit-selection]");
+function updateSelectionButtons() {
+  const button = (id: string) => panel.querySelector<HTMLButtonElement>(`[data-testid=${id}]`);
+  const fit = button("fit-selection");
   if (fit) fit.disabled = selected.size === 0;
+  const can = selectionButtons(
+    summaries.map((t) => t.id),
+    selected,
+  );
+  const all = button("select-all");
+  if (all) all.disabled = !can.canSelectAll;
+  const none = button("deselect-all");
+  if (none) none.disabled = !can.canDeselectAll;
+}
+
+async function setAll(on: boolean) {
+  listError("");
+  if (on) for (const t of summaries) selected.add(t.id);
+  else selected.clear();
+  for (const box of panel.querySelectorAll<HTMLInputElement>("[data-testid=trace-select]")) box.checked = on;
+  saveSelection();
+  updateSelectionButtons();
+  updateTotals();
+  // Fit only when traces join, the same as a single checkbox.
+  await showSelection(on);
 }
 
 function rowTrace(target: EventTarget | null) {
@@ -398,7 +426,7 @@ async function onListChange(e: Event) {
     if (input.checked) selected.add(trace.id);
     else selected.delete(trace.id);
     saveSelection();
-    updateFitButton();
+    updateSelectionButtons();
     updateTotals();
     // Fit only when a trace joins, so unchecking one does not move the map.
     await showSelection(input.checked);

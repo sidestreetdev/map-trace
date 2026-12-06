@@ -52,6 +52,10 @@ Each row in the trace list has a checkbox and a color dot.
 3. To change the color of a trace, click its color dot and pick a color. The app saves the color when the picker
    closes.
 
+To show every trace, click "Select all". The map then moves to show them all. To hide every trace, click "Deselect
+all". The map does not move. If every trace is selected, or the list is empty, "Select all" is off. If no trace is
+selected, "Deselect all" is off.
+
 When at least one trace is selected, a line under the list header shows the totals of the selection, for example
 `3 selected · 1.25 mi · 41.8 ac`. The line has the number of selected traces, the sum of their distances, and the
 covered area in acres. The line hides when nothing is selected.
