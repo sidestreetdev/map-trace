@@ -41,6 +41,28 @@ off and the app shows a short message.
 The panel shows distance in feet below 0.1 mile, and in miles above that. Meters or kilometers show below in small text.
 Area shows in acres.
 
+## Show several traces at once
+
+Each row in the trace list has a checkbox and a color dot.
+
+1. To show a trace on the map, select its checkbox. You can select as many traces as you want. Each trace draws in
+   its own color. A closed ring also shows a light fill in that color.
+2. When you select a trace, the map moves to show all selected traces. To do this again later, click "Fit to
+   selection".
+3. To change the color of a trace, click its color dot and pick a color. The app saves the color when the picker
+   closes.
+
+The app keeps the selection in `localStorage` (key `map-trace.selection`). Thus the selection stays when you open a
+trace in the editor, when you go back, and when you reload the page. Each browser has its own selection.
+
+The color is part of the trace and is stored in the database. Thus all browsers show the same color. A new trace gets
+a random color from a palette of 10 bright colors that show well on satellite imagery. The app picks a color that no
+other trace uses, while such a color remains. The palette has no white, because the overlay draws place names and
+borders in white. Traces that existed before colors got palette colors in the order that they were made.
+
+The editor draws the open trace in its color. A new trace is yellow until the first save gives it a color. Other
+selected traces stay on the map while you edit, so you can draw next to them.
+
 ## Boundaries and place names
 
 The map draws country and state or province borders, place names (countries, states, cities, towns), and roads with
@@ -102,8 +124,13 @@ The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/po
 | `GET /api/traces/:id`    | One trace with its `paths`                                         |
 | `POST /api/traces`       | Create from `{ "name": "...", "paths": [[[lng, lat], ...], ...] }` |
 | `PUT /api/traces/:id`    | Replace the name and paths                                         |
+| `PATCH /api/traces/:id`  | Change only the color, from `{ "color": "#rrggbb" }`               |
 | `DELETE /api/traces/:id` | Delete                                                             |
 | `GET /api/health`        | Health check                                                       |
+
+Every trace has a `color` in the form `#rrggbb`. The API stores it in lowercase and rejects other forms with HTTP
+400. `POST` and `PUT` take an optional `color`. If `POST` has no color, the API picks one. If `PUT` has no color, the
+color does not change. `PATCH` does not change `updatedAt`, so a color change does not move the trace in the list.
 
 ### Configuration
 

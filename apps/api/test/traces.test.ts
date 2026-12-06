@@ -4,6 +4,7 @@ import type { FastifyInstance } from "fastify";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
+import { PALETTE } from "../src/color.ts";
 import { migrate } from "../src/migrate.ts";
 
 const url = process.env.TEST_DATABASE_URL;
@@ -169,6 +170,114 @@ describe("traces API", () => {
       method: "PUT",
       url: "/api/traces/00000000-0000-4000-8000-000000000000",
       payload: { name: "a", paths: OPEN },
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("gives each new trace a palette color, different from the others while the palette lasts", async () => {
+    const colors: string[] = [];
+    for (let i = 0; i < PALETTE.length; i++) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/api/traces",
+        payload: { name: `t${i}`, paths: OPEN },
+      });
+      expect(res.statusCode).toBe(201);
+      colors.push(res.json().color);
+    }
+    expect(new Set(colors).size).toBe(PALETTE.length);
+    for (const c of colors) expect(PALETTE).toContain(c);
+  });
+
+  it("stores a given color in lowercase and returns it in the list and on read", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/traces",
+      payload: { name: "c", color: "#AbCdEf", paths: OPEN },
+    });
+    expect(created.json().color).toBe("#abcdef");
+    const { id } = created.json();
+    expect((await app.inject({ method: "GET", url: `/api/traces/${id}` })).json().color).toBe("#abcdef");
+    expect((await app.inject({ method: "GET", url: "/api/traces" })).json()[0].color).toBe("#abcdef");
+  });
+
+  it("changes only the color with PATCH and keeps updatedAt", async () => {
+    const created = (
+      await app.inject({ method: "POST", url: "/api/traces", payload: { name: "c", paths: OPEN } })
+    ).json();
+    const patched = await app.inject({
+      method: "PATCH",
+      url: `/api/traces/${created.id}`,
+      payload: { color: "#123ABC" },
+    });
+    expect(patched.statusCode).toBe(200);
+    expect(patched.json()).toMatchObject({ color: "#123abc", name: "c", updatedAt: created.updatedAt });
+    const read = (await app.inject({ method: "GET", url: `/api/traces/${created.id}` })).json();
+    expect(read).toMatchObject({ color: "#123abc", paths: OPEN, updatedAt: created.updatedAt });
+  });
+
+  it("keeps the color when PUT has none, and changes it when PUT has one", async () => {
+    const { id } = (
+      await app.inject({
+        method: "POST",
+        url: "/api/traces",
+        payload: { name: "c", color: "#111111", paths: OPEN },
+      })
+    ).json();
+    const kept = await app.inject({
+      method: "PUT",
+      url: `/api/traces/${id}`,
+      payload: { name: "d", paths: RING },
+    });
+    expect(kept.json().color).toBe("#111111");
+    const changed = await app.inject({
+      method: "PUT",
+      url: `/api/traces/${id}`,
+      payload: { name: "d", color: "#222222", paths: RING },
+    });
+    expect(changed.json().color).toBe("#222222");
+  });
+
+  it("rejects a color that is not #rrggbb with 400", async () => {
+    const { id } = (
+      await app.inject({
+        method: "POST",
+        url: "/api/traces",
+        payload: { name: "c", color: "#111111", paths: OPEN },
+      })
+    ).json();
+    for (const color of ["red", "#12345", "#1234567", "123456", "#gggggg", ""]) {
+      const post = await app.inject({
+        method: "POST",
+        url: "/api/traces",
+        payload: { name: "c", color, paths: OPEN },
+      });
+      expect(post.statusCode, `POST ${color}`).toBe(400);
+      const patch = await app.inject({ method: "PATCH", url: `/api/traces/${id}`, payload: { color } });
+      expect(patch.statusCode, `PATCH ${color}`).toBe(400);
+    }
+    expect((await app.inject({ method: "GET", url: `/api/traces/${id}` })).json().color).toBe("#111111");
+  });
+
+  it("changes nothing but the color with PATCH, even when the body has other fields", async () => {
+    const { id } = (
+      await app.inject({ method: "POST", url: "/api/traces", payload: { name: "c", paths: OPEN } })
+    ).json();
+    // Fastify drops unknown fields (removeAdditional), so this succeeds and only the color changes.
+    const res = await app.inject({
+      method: "PATCH",
+      url: `/api/traces/${id}`,
+      payload: { color: "#222222", name: "x" },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ name: "c", color: "#222222" });
+  });
+
+  it("returns 404 when changing the color of a trace that does not exist", async () => {
+    const res = await app.inject({
+      method: "PATCH",
+      url: "/api/traces/00000000-0000-4000-8000-000000000000",
+      payload: { color: "#123456" },
     });
     expect(res.statusCode).toBe(404);
   });

@@ -114,6 +114,16 @@ const SATELLITE_STYLE = {
 
 export const DEFAULT_VIEW = { center: [-93.625, 42.03] as LngLat, zoom: 16 };
 
+// A new trace has no color until the API picks one on the first save.
+export const UNSAVED_COLOR = "#facc15";
+
+export interface ShownTrace {
+  id: string;
+  color: string;
+  isClosed: boolean;
+  paths: Path[];
+}
+
 export type FillState = "none" | "closed" | "invalid";
 
 export interface VertexInfo {
@@ -144,6 +154,8 @@ export class TraceMap {
   private lastPaths: Path[] = [];
   private lastActive: number | null = null;
   private draggedAt = 0;
+  private editColor = UNSAVED_COLOR;
+  private lastShown: ShownTrace[] = [];
 
   constructor(
     container: HTMLElement,
@@ -196,6 +208,31 @@ export class TraceMap {
 
   private addLayers() {
     const m = this.map;
+    // Selected traces go first, so the trace in the editor draws on top of them.
+    m.addSource("selection", { type: "geojson", data: emptyFc() });
+    m.addLayer({
+      id: "selection-fill",
+      type: "fill",
+      source: "selection",
+      filter: ["==", ["geometry-type"], "Polygon"],
+      paint: { "fill-color": ["get", "color"], "fill-opacity": 0.2 },
+    });
+    m.addLayer({
+      id: "selection-casing",
+      type: "line",
+      source: "selection",
+      filter: ["==", ["geometry-type"], "LineString"],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#111827", "line-width": 5, "line-opacity": 0.6 },
+    });
+    m.addLayer({
+      id: "selection-lines",
+      type: "line",
+      source: "selection",
+      filter: ["==", ["geometry-type"], "LineString"],
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": ["get", "color"], "line-width": 3 },
+    });
     m.addSource("fill", { type: "geojson", data: emptyFc() });
     m.addSource("lines", { type: "geojson", data: emptyFc() });
     m.addSource("preview", { type: "geojson", data: emptyFc() });
@@ -204,7 +241,7 @@ export class TraceMap {
       type: "fill",
       source: "fill",
       paint: {
-        "fill-color": ["match", ["get", "state"], "invalid", "#ef4444", "#facc15"],
+        "fill-color": ["match", ["get", "state"], "invalid", "#ef4444", this.editColor],
         "fill-opacity": 0.25,
       },
     });
@@ -220,15 +257,49 @@ export class TraceMap {
       type: "line",
       source: "lines",
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": "#facc15", "line-width": 3 },
+      paint: { "line-color": this.editColor, "line-width": 3 },
     });
     m.addLayer({
       id: "preview",
       type: "line",
       source: "preview",
-      paint: { "line-color": "#facc15", "line-width": 2, "line-dasharray": [2, 2] },
+      paint: { "line-color": this.editColor, "line-width": 2, "line-dasharray": [2, 2] },
     });
     this.drawShapes(this.lastPaths, "none");
+    this.drawSelection(this.lastShown);
+  }
+
+  /** Sets the color of the trace in the editor. */
+  setEditColor(color: string) {
+    this.editColor = color;
+    if (!this.map.getLayer("lines")) return;
+    this.map.setPaintProperty("lines", "line-color", color);
+    this.map.setPaintProperty("preview", "line-color", color);
+    this.map.setPaintProperty("fill", "fill-color", ["match", ["get", "state"], "invalid", "#ef4444", color]);
+  }
+
+  /** Draws the selected traces, each in its own color. */
+  drawSelection(traces: ShownTrace[]) {
+    this.lastShown = traces;
+    this.map.getSource<GeoJSONSource>("selection")?.setData({
+      type: "FeatureCollection",
+      features: traces.flatMap((t) => [
+        ...(t.isClosed && t.paths[0]
+          ? [
+              {
+                type: "Feature" as const,
+                properties: { id: t.id, color: t.color },
+                geometry: { type: "Polygon" as const, coordinates: [t.paths[0]] },
+              },
+            ]
+          : []),
+        ...t.paths.map((p) => ({
+          type: "Feature" as const,
+          properties: { id: t.id, color: t.color },
+          geometry: { type: "LineString" as const, coordinates: p },
+        })),
+      ]),
+    });
   }
 
   /** Redraws lines and fill only. Cheap enough to call on every drag frame. */

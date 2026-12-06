@@ -1,4 +1,4 @@
-import { formatAcres, formatDistance, measure } from "@map-trace/geo";
+import { formatAcres, formatDistance, measure, type Path } from "@map-trace/geo";
 import { api, type TraceSummary } from "./api.ts";
 import {
   acceptsNewPoints,
@@ -14,7 +14,7 @@ import {
   pathIsClosed,
   savablePaths,
 } from "./editor.ts";
-import { type FillState, TraceMap, type VertexInfo } from "./map.ts";
+import { type FillState, type ShownTrace, TraceMap, UNSAVED_COLOR, type VertexInfo } from "./map.ts";
 import "./style.css";
 
 // A second click this close to the last point ends the path (this is how double-click works).
@@ -89,6 +89,8 @@ const traceMap = new TraceMap($<HTMLElement>("#map"), {
   },
 });
 traceMap.map.on("zoomend", () => edit && !edit.dragging && render());
+// Playwright reads the drawn features through this handle, because the map draws to a canvas.
+(window as unknown as { __mapTrace: unknown }).__mapTrace = traceMap.map;
 
 function change(next: Draft) {
   if (!edit || next === edit.draft) return;
@@ -155,6 +157,83 @@ if (!("geolocation" in navigator)) {
   });
 }
 
+// ---------- Selection ----------
+// Selection lives outside the list view, so it survives a trip to the editor and back. It is also kept in
+// localStorage, like the overlay toggle, so it survives a reload.
+
+const SELECTION_KEY = "map-trace.selection";
+const selected = new Set<string>(loadSelection());
+let summaries: TraceSummary[] = [];
+// The list has no points, so the paths of selected traces come from GET /api/traces/:id.
+const pathCache = new Map<string, { updatedAt: string; paths: Path[] }>();
+
+function loadSelection(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? "[]");
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSelection() {
+  try {
+    localStorage.setItem(SELECTION_KEY, JSON.stringify([...selected]));
+  } catch {
+    // Storage can be blocked.
+  }
+}
+
+function setSummaries(traces: TraceSummary[]) {
+  summaries = traces;
+  const ids = new Set(traces.map((t) => t.id));
+  for (const id of selected) if (!ids.has(id)) selected.delete(id);
+  saveSelection();
+}
+
+async function loadSelectedPaths() {
+  const missing = summaries.filter(
+    (t) => selected.has(t.id) && pathCache.get(t.id)?.updatedAt !== t.updatedAt,
+  );
+  await Promise.all(
+    missing.map(async (t) => {
+      const full = await api.get(t.id);
+      pathCache.set(t.id, { updatedAt: full.updatedAt, paths: full.paths });
+    }),
+  );
+}
+
+function shownTraces(): ShownTrace[] {
+  return summaries.flatMap((t) => {
+    const paths = pathCache.get(t.id)?.paths;
+    // The editor draws the trace it has open.
+    if (!selected.has(t.id) || !paths || t.id === edit?.id) return [];
+    return [{ id: t.id, color: t.color, isClosed: t.isClosed, paths }];
+  });
+}
+
+function drawSelection() {
+  traceMap.drawSelection(shownTraces());
+}
+
+function fitSelection() {
+  const paths = shownTraces().flatMap((t) => t.paths);
+  traceMap.fitTo(paths);
+}
+
+async function showSelection(fit: boolean) {
+  drawSelection();
+  try {
+    // Opening the editor straight from a link skips the list, so nothing knows the selected traces yet.
+    if (summaries.length === 0 && selected.size > 0) setSummaries(await api.list());
+    await loadSelectedPaths();
+  } catch (err) {
+    listError(`Could not load a selected trace: ${(err as Error).message}`);
+  }
+  drawSelection();
+  if (fit) fitSelection();
+}
+
 function esc(s: string) {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
@@ -168,15 +247,17 @@ async function route() {
   const hash = location.hash || "#/";
   const m = hash.match(/^#\/trace\/([0-9a-f-]+)$/);
   if (hash === "#/new") {
-    startEdit(null, "Untitled trace", emptyDraft());
+    startEdit(null, "Untitled trace", UNSAVED_COLOR, emptyDraft());
+    showSelection(false);
   } else if (m?.[1]) {
     const id = m[1];
     if (edit?.id === id) return;
     panel.innerHTML = `<p class="muted">Loading trace…</p>`;
     try {
       const t = await api.get(id);
-      startEdit(t.id, t.name, { paths: t.paths, active: null });
+      startEdit(t.id, t.name, t.color, { paths: t.paths, active: null });
       traceMap.fitTo(t.paths);
+      showSelection(false);
     } catch (err) {
       showList(`Could not open the trace: ${(err as Error).message}`);
     }
@@ -201,16 +282,24 @@ window.addEventListener("hashchange", () => {
 
 // ---------- List view ----------
 
+function listError(message: string) {
+  const el = panel.querySelector<HTMLElement>("[data-testid=list-error]");
+  if (el) el.textContent = message;
+}
+
 async function showList(error?: string) {
   edit = null;
   traceMap.drawShapes([], "none");
   traceMap.drawHandles([], null, [], false);
+  drawSelection();
   panel.innerHTML = `
     <header class="bar"><h1>Traces</h1>
       <button class="primary" data-testid="new-trace">New trace</button></header>
-    ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ""}
+    <div class="row"><button data-testid="fit-selection" disabled>Fit to selection</button></div>
+    <p class="error" data-testid="list-error" role="alert">${error ? esc(error) : ""}</p>
     <ul class="traces" data-testid="trace-list"><li class="muted">Loading…</li></ul>`;
   $<HTMLButtonElement>("[data-testid=new-trace]").onclick = () => go("#/new");
+  $<HTMLButtonElement>("[data-testid=fit-selection]").onclick = fitSelection;
   let traces: TraceSummary[];
   try {
     traces = await api.list();
@@ -219,8 +308,9 @@ async function showList(error?: string) {
       `<li class="error">Could not load traces: ${esc((err as Error).message)}</li>`;
     return;
   }
-  const list = $("[data-testid=trace-list]");
-  if (!list) return;
+  const list = panel.querySelector<HTMLElement>("[data-testid=trace-list]");
+  if (!list || edit) return;
+  setSummaries(traces);
   list.innerHTML = traces.length
     ? traces
         .map((t) => {
@@ -229,17 +319,71 @@ async function showList(error?: string) {
             t.areaAcres === null
               ? ""
               : ` · <span data-testid="trace-item-area">${formatAcres(t.areaAcres)}</span>`;
-          return `<li><a href="#/trace/${t.id}" data-testid="trace-item">
+          return `<li data-id="${t.id}">
+            <input type="checkbox" data-testid="trace-select" aria-label="Show ${esc(t.name)} on the map"
+              ${selected.has(t.id) ? "checked" : ""} />
+            <input type="color" data-testid="trace-color" aria-label="Color of ${esc(t.name)}" value="${t.color}" />
+            <a href="#/trace/${t.id}" data-testid="trace-item">
             <span class="name">${esc(t.name)}</span>
             <span class="meta"><span data-testid="trace-item-distance">${d.primary}</span>${area}</span></a></li>`;
         })
         .join("")
     : `<li class="muted">No traces yet. Click "New trace" to draw one.</li>`;
+  list.onchange = onListChange;
+  list.oninput = onListInput;
+  updateFitButton();
+  showSelection(false);
+}
+
+function updateFitButton() {
+  const fit = panel.querySelector<HTMLButtonElement>("[data-testid=fit-selection]");
+  if (fit) fit.disabled = selected.size === 0;
+}
+
+function rowTrace(target: EventTarget | null) {
+  const input = target as HTMLInputElement;
+  const id = input.closest("li")?.dataset.id;
+  const trace = summaries.find((t) => t.id === id);
+  return trace ? { input, trace } : null;
+}
+
+// The color picker fires input while the user drags in it, and change once it closes.
+function onListInput(e: Event) {
+  const row = rowTrace(e.target);
+  if (row?.input.type !== "color") return;
+  traceMap.drawSelection(
+    shownTraces().map((t) => (t.id === row.trace.id ? { ...t, color: row.input.value } : t)),
+  );
+}
+
+async function onListChange(e: Event) {
+  const row = rowTrace(e.target);
+  if (!row) return;
+  const { input, trace } = row;
+  listError("");
+  if (input.type === "checkbox") {
+    if (input.checked) selected.add(trace.id);
+    else selected.delete(trace.id);
+    saveSelection();
+    updateFitButton();
+    // Fit only when a trace joins, so unchecking one does not move the map.
+    await showSelection(input.checked);
+    return;
+  }
+  try {
+    const saved = await api.setColor(trace.id, input.value);
+    trace.color = saved.color;
+  } catch (err) {
+    input.value = trace.color;
+    listError(`Could not save the color: ${(err as Error).message}`);
+  }
+  drawSelection();
 }
 
 // ---------- Edit view ----------
 
-function startEdit(id: string | null, name: string, draft: Draft) {
+function startEdit(id: string | null, name: string, color: string, draft: Draft) {
+  traceMap.setEditColor(color);
   edit = {
     id,
     name,
@@ -415,6 +559,7 @@ async function save() {
   try {
     const t = current.id ? await api.update(current.id, name, paths) : await api.create(name, paths);
     current.id = t.id;
+    if (edit === current) traceMap.setEditColor(t.color);
     current.dirty = false;
     current.notice = "Saved.";
     // replaceState does not fire hashchange, so the editor stays as it is.
