@@ -9,6 +9,16 @@ import { expect, type Page, test } from "@playwright/test";
 // ranges below come from that number, with room for Mercator scale change
 // across the shape and for geodesic vs. flat math.
 
+// Every trace a test makes starts with this, so cleanup removes only test data.
+const PREFIX = "[e2e]";
+
+test.afterAll(async ({ request }) => {
+  const traces: { id: string; name: string }[] = await (await request.get("/api/traces")).json();
+  for (const t of traces.filter((t) => t.name.startsWith(PREFIX))) {
+    await request.delete(`/api/traces/${t.id}`);
+  }
+});
+
 let consoleErrors: string[] = [];
 
 test.beforeEach(async ({ page }) => {
@@ -63,7 +73,7 @@ async function drawSquare(page: Page) {
 }
 
 test("open trace of separate segments shows only a distance", async ({ page }) => {
-  await newTrace(page, `Fence lines ${Date.now()}`);
+  await newTrace(page, `${PREFIX} Fence lines ${Date.now()}`);
 
   // Path 1: 300 px ≈ 266 m, ended with Enter.
   await clickMap(page, 200, 200);
@@ -87,7 +97,7 @@ test("open trace of separate segments shows only a distance", async ({ page }) =
 });
 
 test("closed trace shows distance and acres", async ({ page }) => {
-  await newTrace(page, `Pasture ${Date.now()}`);
+  await newTrace(page, `${PREFIX} Pasture ${Date.now()}`);
   await drawSquare(page);
 
   await expect(page.getByTestId("status")).toHaveText("Closed ring · 4 segments");
@@ -110,7 +120,7 @@ test("a self-crossing ring is blocked before it reaches the API", async ({ page 
   page.on("request", (r) => {
     if (r.url().includes("/api/traces") && r.method() !== "GET") writes.push(r.method());
   });
-  await newTrace(page, `Bow tie ${Date.now()}`);
+  await newTrace(page, `${PREFIX} Bow tie ${Date.now()}`);
   await clickMap(page, 300, 250);
   await clickMap(page, 500, 450);
   await clickMap(page, 500, 250);
@@ -124,7 +134,7 @@ test("a self-crossing ring is blocked before it reaches the API", async ({ page 
 });
 
 test("reload, open, and edit a saved trace", async ({ page }) => {
-  const name = `Field ${Date.now()}`;
+  const name = `${PREFIX} Field ${Date.now()}`;
   await newTrace(page, name);
   await drawSquare(page);
   await page.getByTestId("save").click();
