@@ -189,3 +189,68 @@ test("the totals line follows the selection", async ({ page, request }) => {
   await expect(row(page, big.id)).toBeVisible();
   await expect(totals).toBeHidden();
 });
+
+test("select all and deselect all", async ({ page, request }) => {
+  const stamp = Date.now();
+  const make = async (name: string, lng: number) => {
+    const paths = [
+      [
+        [lng, 42.02],
+        [lng + 0.002, 42.02],
+      ],
+    ];
+    const res = await request.post("/api/traces", { data: { name: `${PREFIX} ${name} ${stamp}`, paths } });
+    expect(res.status()).toBe(201);
+    return (await res.json()) as { id: string };
+  };
+  const a = await make("North fence", -93.66);
+  const b = await make("South fence", -93.65);
+
+  // Each test gets a new browser context, so the stored selection starts empty.
+  await page.goto("/");
+  await expect(row(page, b.id)).toBeVisible();
+  const selectAll = page.getByTestId("select-all");
+  const deselectAll = page.getByTestId("deselect-all");
+  const boxes = page.getByTestId("trace-select");
+  await expect(selectAll).toBeEnabled();
+  await expect(deselectAll).toBeDisabled();
+  expect(await drawn(page)).toEqual([]);
+
+  await row(page, a.id).getByTestId("trace-select").check();
+  await expect(selectAll).toBeEnabled();
+  await expect(deselectAll).toBeEnabled();
+
+  // Other spec files can leave traces in the database, so compare with the ids that the list shows.
+  const listed = (
+    await page
+      .locator("[data-testid=trace-list] li[data-id]")
+      .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.id as string))
+  ).sort();
+  await selectAll.click();
+  await expect(selectAll).toBeDisabled();
+  await expect(deselectAll).toBeEnabled();
+  for (const box of await boxes.all()) await expect(box).toBeChecked();
+  await expect.poll(async () => (await drawn(page)).map((d) => d.id)).toEqual(listed);
+  await expect(page.getByTestId("selection-totals")).toHaveText(new RegExp(`^${listed.length} selected `));
+
+  await page.reload();
+  await expect(row(page, b.id).getByTestId("trace-select")).toBeChecked();
+  await expect(selectAll).toBeDisabled();
+  await expect(deselectAll).toBeEnabled();
+
+  await row(page, b.id).getByTestId("trace-select").uncheck();
+  await expect(selectAll).toBeEnabled();
+  await expect(deselectAll).toBeEnabled();
+
+  await deselectAll.click();
+  await expect(deselectAll).toBeDisabled();
+  await expect(selectAll).toBeEnabled();
+  for (const box of await boxes.all()) await expect(box).not.toBeChecked();
+  await expect.poll(() => drawn(page)).toEqual([]);
+  await expect(page.getByTestId("selection-totals")).toBeHidden();
+
+  await page.reload();
+  await expect(row(page, a.id)).toBeVisible();
+  await expect(deselectAll).toBeDisabled();
+  await expect(row(page, a.id).getByTestId("trace-select")).not.toBeChecked();
+});
