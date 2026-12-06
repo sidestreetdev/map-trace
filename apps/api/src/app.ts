@@ -1,0 +1,156 @@
+import { measure, type Path } from "@map-trace/geo";
+import Fastify, { type FastifyInstance } from "fastify";
+import type pg from "pg";
+
+const point = {
+  type: "array",
+  minItems: 2,
+  maxItems: 2,
+  items: [
+    { type: "number", minimum: -180, maximum: 180 },
+    { type: "number", minimum: -90, maximum: 90 },
+  ],
+  additionalItems: false,
+} as const;
+
+const traceBody = {
+  type: "object",
+  required: ["name", "paths"],
+  additionalProperties: false,
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 200 },
+    paths: {
+      type: "array",
+      minItems: 1,
+      maxItems: 500,
+      items: { type: "array", minItems: 2, maxItems: 10000, items: point },
+    },
+  },
+} as const;
+
+const idParams = {
+  type: "object",
+  required: ["id"],
+  properties: { id: { type: "string", format: "uuid" } },
+} as const;
+
+interface TraceBody {
+  name: string;
+  paths: Path[];
+}
+
+interface TraceRow {
+  id: string;
+  name: string;
+  is_closed: boolean;
+  distance_m: number;
+  area_acres: number | null;
+  created_at: Date;
+  updated_at: Date;
+  geojson?: string;
+}
+
+const COLUMNS = "id, name, is_closed, distance_m, area_acres, created_at, updated_at";
+// 15 digits keeps the stored doubles exact, so a closed ring stays closed on the way back.
+const WITH_GEOM = `${COLUMNS}, ST_AsGeoJSON(geom, 15) AS geojson`;
+
+function toDto(row: TraceRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    isClosed: row.is_closed,
+    distanceM: row.distance_m,
+    areaAcres: row.area_acres,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+    ...(row.geojson ? { paths: (JSON.parse(row.geojson) as { coordinates: Path[] }).coordinates } : {}),
+  };
+}
+
+function measureOrReject(body: TraceBody) {
+  const m = measure(body.paths);
+  if (m.kind === "self-intersecting") {
+    const err = new Error("Ring crosses itself") as Error & { statusCode: number };
+    err.statusCode = 422;
+    throw err;
+  }
+  return m;
+}
+
+function geomParam(paths: Path[]) {
+  return JSON.stringify({ type: "MultiLineString", coordinates: paths });
+}
+
+export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): FastifyInstance {
+  const app = Fastify({ logger: opts.logger ?? false });
+
+  app.get("/api/health", async () => {
+    await pool.query("SELECT 1");
+    return { ok: true };
+  });
+
+  app.get("/api/traces", async () => {
+    const { rows } = await pool.query<TraceRow>(`SELECT ${COLUMNS} FROM traces ORDER BY updated_at DESC`);
+    return rows.map(toDto);
+  });
+
+  app.get<{ Params: { id: string } }>(
+    "/api/traces/:id",
+    { schema: { params: idParams } },
+    async (req, reply) => {
+      const { rows } = await pool.query<TraceRow>(`SELECT ${WITH_GEOM} FROM traces WHERE id = $1`, [
+        req.params.id,
+      ]);
+      if (!rows[0]) return reply.code(404).send({ message: "Trace not found" });
+      return toDto(rows[0]);
+    },
+  );
+
+  app.post<{ Body: TraceBody }>("/api/traces", { schema: { body: traceBody } }, async (req, reply) => {
+    const m = measureOrReject(req.body);
+    const { rows } = await pool.query<TraceRow>(
+      `INSERT INTO traces (name, geom, is_closed, distance_m, area_acres)
+       VALUES ($1, ST_SetSRID(ST_GeomFromGeoJSON($2), 4326), $3, $4, $5)
+       RETURNING ${WITH_GEOM}`,
+      [req.body.name, geomParam(req.body.paths), m.kind === "closed", m.distanceM, m.areaAcres],
+    );
+    return reply.code(201).send(toDto(rows[0] as TraceRow));
+  });
+
+  app.put<{ Params: { id: string }; Body: TraceBody }>(
+    "/api/traces/:id",
+    { schema: { params: idParams, body: traceBody } },
+    async (req, reply) => {
+      const m = measureOrReject(req.body);
+      const { rows } = await pool.query<TraceRow>(
+        `UPDATE traces
+         SET name = $2, geom = ST_SetSRID(ST_GeomFromGeoJSON($3), 4326), is_closed = $4,
+             distance_m = $5, area_acres = $6, updated_at = now()
+         WHERE id = $1
+         RETURNING ${WITH_GEOM}`,
+        [
+          req.params.id,
+          req.body.name,
+          geomParam(req.body.paths),
+          m.kind === "closed",
+          m.distanceM,
+          m.areaAcres,
+        ],
+      );
+      if (!rows[0]) return reply.code(404).send({ message: "Trace not found" });
+      return toDto(rows[0]);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/traces/:id",
+    { schema: { params: idParams } },
+    async (req, reply) => {
+      const { rowCount } = await pool.query("DELETE FROM traces WHERE id = $1", [req.params.id]);
+      if (!rowCount) return reply.code(404).send({ message: "Trace not found" });
+      return reply.code(204).send();
+    },
+  );
+
+  return app;
+}

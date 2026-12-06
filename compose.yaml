@@ -1,0 +1,45 @@
+name: map-trace
+
+services:
+  db:
+    build: ./db
+    environment:
+      POSTGRES_USER: maptrace
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-maptrace}
+      POSTGRES_DB: maptrace
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    # Published on localhost only, for `make test-api`.
+    ports:
+      - "127.0.0.1:${DB_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maptrace -d maptrace"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgres://maptrace:${POSTGRES_PASSWORD:-maptrace}@db:5432/maptrace
+      PORT: "3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      API_UPSTREAM: http://api:3000
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  db-data:

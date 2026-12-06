@@ -1,4 +1,4 @@
 {
   "files": [],
-  "references": [{ "path": "packages/geo" }]
+  "references": [{ "path": "packages/geo" }, { "path": "apps/api" }]
 }
