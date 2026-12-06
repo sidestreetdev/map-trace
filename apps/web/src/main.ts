@@ -142,8 +142,18 @@ traceMap.locate.on("error", (e: unknown) => {
     code === 1 ? "Location is blocked. Allow it in the browser settings." : "Could not get your location.",
   );
 });
-// MapLibre only disables the button here; it fires no error event.
-if (!("geolocation" in navigator)) toast("This browser has no location support.");
+// MapLibre checks the Permissions API first, so it leaves the button on in a browser that has
+// that API but no geolocation. It also fires no error event, so set the state and message here.
+if (!("geolocation" in navigator)) {
+  toast("This browser has no location support.");
+  traceMap.ready.then(() => {
+    const button = document.querySelector<HTMLButtonElement>("button.maplibregl-ctrl-geolocate");
+    if (!button) return;
+    button.disabled = true;
+    button.title = "Location not available";
+    button.setAttribute("aria-label", button.title);
+  });
+}
 
 function esc(s: string) {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
