@@ -1,0 +1,128 @@
+# map-trace
+
+map-trace is a web app to trace lines on a satellite map. A trace is a set of line segments. The app stores the total
+distance of every trace. If the segments of a trace form one closed ring, the app also stores the area in acres.
+
+## Run it
+
+You need Docker with Docker Compose.
+
+```sh
+make up      # build and start; open http://localhost:8080
+make logs    # follow the logs
+make down    # stop; saved traces stay
+make clean   # stop and DELETE all saved traces
+```
+
+To use a different port, set `WEB_PORT`, for example `make up WEB_PORT=9000`. Run `make help` to see all targets.
+
+## Use it
+
+1. Click "New trace" and type a name.
+2. Click the map to add points. Each new point adds a segment.
+3. To end a path, press Enter, double-click, or click "Finish path". Your next click starts a separate path that does
+   not connect to the first.
+4. To close a ring, click the first point of the path (it turns green after 3 points). The panel then shows the area.
+5. Click "Save".
+
+To edit a saved trace, click it in the list. In the editor, you can do these things:
+
+- Drag a point to move it.
+- Click a `+` handle on a segment to add a point there.
+- Right-click a point to delete it. You can also click the point and press Delete.
+- Press Ctrl+Z or Cmd+Z to undo.
+
+The panel shows distance in feet below 0.1 mile, and in miles above that. Meters or kilometers show below in small text.
+Area shows in acres.
+
+## The closed-ring rule
+
+These four rules decide if a trace is closed. All four must be true.
+
+1. The trace has exactly one path.
+2. The path has at least 4 points: 3 different corners, plus the first point again at the end.
+3. The last point is exactly equal to the first point. To close a ring, you click the first point, and the UI copies it
+   exactly. Thus exact equality is safe.
+4. No two edges of the ring cross or touch, except where neighbor edges share a corner.
+
+If rules 1 to 3 are true and rule 4 is false, the ring crosses itself. The UI blocks the save and shows "Ring crosses
+itself". The API also rejects such a trace with HTTP 422.
+
+All other traces are open. An open trace stores only its total distance.
+
+Two separate paths that touch end to end do not make a ring (rule 1). To get an area, draw the ring as one path.
+
+When you delete a corner of a ring, the ring stays closed if 3 or more corners remain. With fewer corners, it becomes an
+open path.
+
+## Design choices
+
+- Map: MapLibre GL JS with Esri World Imagery tiles. The tiles are free and need no API key. The map shows the
+  attribution that Esri requires.
+- Web: Vite and plain TypeScript, served by nginx. The UI is one map and one panel, so a UI framework adds weight
+  with no benefit. nginx also sends `/api` to the API, so the browser sees one origin.
+- Math: GeographicLib (`geographiclib-geodesic`) in `packages/geo`. It gives geodesic distance and area on the WGS84
+  ellipsoid. The browser and the API run the same code.
+- API: Node.js, Fastify, and `pg`. It is a small JSON API with request schema validation.
+- Database: PostgreSQL 17 with PostGIS. Each trace is a `MultiLineString` in SRID 4326. Tests use PostGIS to
+  cross-check the stored numbers.
+
+The API calculates distance, ring state, and acres again on every save. It does not trust numbers from the browser. The
+browser calculates them too, but only to show live values while you draw.
+
+The self-crossing test (rule 4) uses flat math on longitude and latitude. At field scale, a geodesic and a flat line
+differ by much less than one click. The app does not support traces that cross the 180° meridian.
+
+The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/postgis` image has no arm64 build.
+
+### API
+
+| Method and path          | Result                                                             |
+| ------------------------ | ------------------------------------------------------------------ |
+| `GET /api/traces`        | List of traces without points                                      |
+| `GET /api/traces/:id`    | One trace with its `paths`                                         |
+| `POST /api/traces`       | Create from `{ "name": "...", "paths": [[[lng, lat], ...], ...] }` |
+| `PUT /api/traces/:id`    | Replace the name and paths                                         |
+| `DELETE /api/traces/:id` | Delete                                                             |
+| `GET /api/health`        | Health check                                                       |
+
+### Configuration
+
+All configuration comes from environment variables, so the images can run on any container host.
+
+| Variable            | Service | Default                                              |
+| ------------------- | ------- | ---------------------------------------------------- |
+| `DATABASE_URL`      | api     | (required)                                           |
+| `PORT`              | api     | `3000`                                               |
+| `API_UPSTREAM`      | web     | `http://api:3000`                                    |
+| `WEB_PORT`          | compose | `8080`                                               |
+| `DB_PORT`           | compose | `5433` (bound to 127.0.0.1, used by `make test-api`) |
+| `POSTGRES_PASSWORD` | compose | `maptrace`                                           |
+
+## Test it
+
+You need Node.js 22 or later on your computer to run the tests. First run `make install` to install packages and the
+Playwright browser.
+
+```sh
+make test      # unit tests: geo math, closed-ring rule, editor, formats
+make test-api  # API tests against PostGIS (starts the stack)
+make e2e       # Playwright tests in Chromium (starts the stack)
+make lint      # Biome and TypeScript checks
+```
+
+The unit tests compare the math against fixed values from sources outside this code. Each value has a comment that names
+its source: the GeographicLib documentation, the WGS84 definition, or a one-time PostGIS query.
+
+The Playwright tests block the satellite tiles. They click by pixel on the map and read the numbers in the side panel,
+so they pass offline. They delete the traces that they make.
+
+## Project layout
+
+```
+packages/geo   geodesic math, closed-ring rule, unit formats (shared)
+apps/api       Fastify API, SQL migrations, integration tests
+apps/web       map UI, editor state, nginx configuration
+db             PostGIS database image
+e2e            Playwright tests
+```
