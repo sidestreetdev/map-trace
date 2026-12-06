@@ -282,3 +282,10 @@ button.link {
   width: 29px;
   height: 29px;
 }
+
+/* The location dot and accuracy circle are DOM markers over the canvas. Without this, clicks on them
+   never reach the canvas, so the map ignores them and no point is added. */
+.maplibregl-user-location-dot,
+.maplibregl-user-location-accuracy-circle {
+  pointer-events: none;
+}

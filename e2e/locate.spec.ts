@@ -85,3 +85,49 @@ test("a browser without geolocation shows the disabled state and a message", asy
   await expect(locateButton(page)).toHaveAttribute("title", "Location not available");
   await expect(page.locator("#toast")).toHaveText(/no location support/);
 });
+
+test("clicks on the location dot and inside the accuracy circle add points", async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL });
+  await context.grantPermissions(["geolocation"]);
+  // A wide circle leaves room to click inside it, away from the dot.
+  await context.setGeolocation({ ...HERE, accuracy: 500 });
+  const page = await context.newPage();
+  await page.route(/arcgisonline\.com/, (route) => route.abort());
+  await open(page);
+  await page.getByTestId("new-trace").click();
+  await locateButton(page).click();
+
+  const dot = page.locator(".maplibregl-user-location-dot");
+  const circle = page.locator(".maplibregl-user-location-accuracy-circle");
+  await expect(dot).toBeVisible();
+  const canvas = await page.locator("#map canvas").boundingBox();
+  if (!canvas) throw new Error("map canvas not found");
+  // MapLibre flies to the position, so wait until the dot reaches the canvas center.
+  await expect
+    .poll(
+      async () => {
+        const b = await dot.boundingBox();
+        if (!b) return Number.POSITIVE_INFINITY;
+        return Math.hypot(
+          b.x + b.width / 2 - (canvas.x + canvas.width / 2),
+          b.y + b.height / 2 - (canvas.y + canvas.height / 2),
+        );
+      },
+      { timeout: 15_000 },
+    )
+    .toBeLessThan(2);
+
+  const d = await dot.boundingBox();
+  const c = await circle.boundingBox();
+  if (!d || !c) throw new Error("location marker not found");
+  const dotX = d.x + d.width / 2;
+  const dotY = d.y + d.height / 2;
+  expect(c.width / 2).toBeGreaterThan(60);
+
+  await page.mouse.click(dotX, dotY);
+  await expect(page.getByTestId("vertex")).toHaveCount(1);
+
+  await page.mouse.click(dotX + 40, dotY + 40);
+  await expect(page.getByTestId("vertex")).toHaveCount(2);
+  await context.close();
+});
