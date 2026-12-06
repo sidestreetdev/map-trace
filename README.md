@@ -104,9 +104,37 @@ on a box in this state selects every trace in the group. The group checkbox is o
 A group has no selection of its own. The selection is a set of traces, so "Select all", "Deselect all", the totals,
 and the map work the same as without groups.
 
-Groups show in name order, and case does not matter. Traces show in the list order in each group and in the ungrouped
-list.
+Groups show in name order, and case does not matter. Inside each group and in the ungrouped list, traces show in
+the order that the "Sort" menu picks (see "Sort the trace list").
 The database stores the groups and the group of each trace. Thus all browsers show the same groups.
+
+## Sort the trace list
+
+Use the "Sort" menu above the trace list to pick the order:
+
+- Name: by trace name, A to Z. Upper and lower case count as the same letter.
+- Created: by the time that you first saved the trace.
+- Last modified: by the time of the last save. This is the default.
+- Custom: your own order.
+
+For Name, Created, and Last modified, click the button next to the menu to change between ascending and descending.
+Custom has no such button.
+
+Groups always show in name order. The sort applies inside each group and inside the ungrouped list.
+
+In Custom, each row has a handle (`⋮⋮`) on the left. Drag the row up or down and drop it on the upper or lower half
+of another trace row. The trace goes above or below that row. If that row is in a different group, the trace also
+moves into that group. A drop on a group row moves the trace into the group, the same as in the other sort modes. You
+can also focus the handle with Tab and press Alt+Up or Alt+Down to move the trace one place in its group. A new trace
+goes to the top of the custom order.
+
+The server stores the custom order, so all browsers show the same order. The browser keeps the sort choice and the
+direction in `localStorage` (key `map-trace.sort`). Thus each browser has its own sort choice. A sort change does not
+change the selection, the colors, or the totals.
+
+`PUT /api/traces/order` takes `{ "ids": [...] }` (1 to 10000 different UUIDs) and sets the custom order to that list.
+The browser sends every trace id in the full display order, across all groups. Ids that match no trace are ignored. A
+reorder does not change `updatedAt`.
 
 ## Boundaries and place names
 
@@ -170,6 +198,7 @@ The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/po
 | `POST /api/traces`       | Create from `{ "name": "...", "paths": [[[lng, lat], ...], ...] }` |
 | `PUT /api/traces/:id`    | Replace the name and paths                                         |
 | `PATCH /api/traces/:id`  | Change only `color` or `groupId`, or both, without the points      |
+| `PUT /api/traces/order`  | Set the custom order, from `{ "ids": [...] }`                      |
 | `DELETE /api/traces/:id` | Delete                                                             |
 | `GET /api/groups`        | List of groups in name order                                       |
 | `POST /api/groups`       | Create from `{ "name": "..." }`                                    |
@@ -179,7 +208,8 @@ The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/po
 
 Every trace has a `color` in the form `#rrggbb`. The API stores it in lowercase and rejects other forms with HTTP
 400. `POST` and `PUT` take an optional `color`. If `POST` has no color, the API picks one. If `PUT` has no color, the
-color does not change. `PATCH` does not change `updatedAt`, so a color change does not move the trace in the list.
+color does not change. `PATCH` does not change `updatedAt`, so a color change does not move the trace in the Last
+modified order.
 
 Every trace has a `groupId`. If the trace is in no group, `groupId` is `null`. `PATCH` with `{ "groupId": null }`
 takes the trace out of its group. `PATCH` with the id of a group that does not exist gives HTTP 404. A group name has 1 to
@@ -204,7 +234,7 @@ You need Node.js 22 or later on your computer to run the tests. First run `make 
 Playwright browser.
 
 ```sh
-make test      # unit tests: geo math, closed-ring rule, editor, formats
+make test      # unit tests: geo math, closed-ring rule, editor, formats, sort
 make test-api  # API tests against PostGIS (starts the stack)
 make e2e       # Playwright tests in Chromium (starts the stack)
 make lint      # Biome and TypeScript checks
