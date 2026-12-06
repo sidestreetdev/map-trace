@@ -4,6 +4,8 @@ export interface TraceSummary {
   id: string;
   name: string;
   color: string;
+  /** Null when the trace is in no group. */
+  groupId: string | null;
   isClosed: boolean;
   distanceM: number;
   areaAcres: number | null;
@@ -12,6 +14,12 @@ export interface TraceSummary {
 
 export interface Trace extends TraceSummary {
   paths: Path[];
+}
+
+export interface TraceGroup {
+  id: string;
+  name: string;
+  createdAt: string;
 }
 
 export interface SelectionSummary {
@@ -45,4 +53,10 @@ export const api = {
   setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
   summarize: (ids: string[]) => call<SelectionSummary>("POST", "/api/traces/summary", { ids }),
   remove: (id: string) => call<void>("DELETE", `/api/traces/${id}`),
+  setGroup: (id: string, groupId: string | null) =>
+    call<TraceSummary>("PATCH", `/api/traces/${id}`, { groupId }),
+  groups: () => call<TraceGroup[]>("GET", "/api/groups"),
+  createGroup: (name: string) => call<TraceGroup>("POST", "/api/groups", { name }),
+  renameGroup: (id: string, name: string) => call<TraceGroup>("PATCH", `/api/groups/${id}`, { name }),
+  removeGroup: (id: string) => call<void>("DELETE", `/api/groups/${id}`),
 };

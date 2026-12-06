@@ -1,5 +1,5 @@
 import { formatAcres, formatDistance, measure, type Path } from "@map-trace/geo";
-import { api, type TraceSummary } from "./api.ts";
+import { api, type TraceGroup, type TraceSummary } from "./api.ts";
 import {
   acceptsNewPoints,
   addPoint,
@@ -15,7 +15,7 @@ import {
   savablePaths,
 } from "./editor.ts";
 import { type FillState, type ShownTrace, TraceMap, UNSAVED_COLOR, type VertexInfo } from "./map.ts";
-import { selectionButtons } from "./selection.ts";
+import { groupCheckState, selectionButtons } from "./selection.ts";
 import "./style.css";
 
 // A second click this close to the last point ends the path (this is how double-click works).
@@ -163,26 +163,30 @@ if (!("geolocation" in navigator)) {
 // localStorage, like the overlay toggle, so it survives a reload.
 
 const SELECTION_KEY = "map-trace.selection";
-const selected = new Set<string>(loadSelection());
+const selected = new Set<string>(loadIds(SELECTION_KEY));
 let summaries: TraceSummary[] = [];
 // The list has no points, so the paths of selected traces come from GET /api/traces/:id.
 const pathCache = new Map<string, { updatedAt: string; paths: Path[] }>();
 
-function loadSelection(): string[] {
+function loadIds(key: string): string[] {
   try {
-    const ids: unknown = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? "[]");
+    const ids: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
     return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
   } catch {
     return [];
   }
 }
 
-function saveSelection() {
+function saveIds(key: string, ids: Set<string>) {
   try {
-    localStorage.setItem(SELECTION_KEY, JSON.stringify([...selected]));
+    localStorage.setItem(key, JSON.stringify([...ids]));
   } catch {
     // Storage can be blocked.
   }
+}
+
+function saveSelection() {
+  saveIds(SELECTION_KEY, selected);
 }
 
 function setSummaries(traces: TraceSummary[]) {
@@ -295,7 +299,10 @@ async function showList(error?: string) {
   drawSelection();
   panel.innerHTML = `
     <header class="bar"><h1>Traces</h1>
-      <button class="primary" data-testid="new-trace">New trace</button></header>
+      <div class="row">
+        <button data-testid="new-group">New group</button>
+        <button class="primary" data-testid="new-trace">New trace</button>
+      </div></header>
     <p class="muted" data-testid="selection-totals" hidden></p>
     <div class="row">
       <button data-testid="fit-selection" disabled>Fit to selection</button>
@@ -305,12 +312,14 @@ async function showList(error?: string) {
     <p class="error" data-testid="list-error" role="alert">${error ? esc(error) : ""}</p>
     <ul class="traces" data-testid="trace-list"><li class="muted">Loading…</li></ul>`;
   $<HTMLButtonElement>("[data-testid=new-trace]").onclick = () => go("#/new");
+  $<HTMLButtonElement>("[data-testid=new-group]").onclick = newGroup;
   $<HTMLButtonElement>("[data-testid=fit-selection]").onclick = fitSelection;
   $<HTMLButtonElement>("[data-testid=select-all]").onclick = () => setAll(true);
   $<HTMLButtonElement>("[data-testid=deselect-all]").onclick = () => setAll(false);
   let traces: TraceSummary[];
+  let groupList: TraceGroup[];
   try {
-    traces = await api.list();
+    [traces, groupList] = await Promise.all([api.list(), api.groups()]);
   } catch (err) {
     $("[data-testid=trace-list]").innerHTML =
       `<li class="error">Could not load traces: ${esc((err as Error).message)}</li>`;
@@ -319,26 +328,15 @@ async function showList(error?: string) {
   const list = panel.querySelector<HTMLElement>("[data-testid=trace-list]");
   if (!list || edit) return;
   setSummaries(traces);
-  list.innerHTML = traces.length
-    ? traces
-        .map((t) => {
-          const d = formatDistance(t.distanceM);
-          const area =
-            t.areaAcres === null
-              ? ""
-              : ` · <span data-testid="trace-item-area">${formatAcres(t.areaAcres)}</span>`;
-          return `<li data-id="${t.id}">
-            <input type="checkbox" data-testid="trace-select" aria-label="Show ${esc(t.name)} on the map"
-              ${selected.has(t.id) ? "checked" : ""} />
-            <input type="color" data-testid="trace-color" aria-label="Color of ${esc(t.name)}" value="${t.color}" />
-            <a href="#/trace/${t.id}" data-testid="trace-item">
-            <span class="name">${esc(t.name)}</span>
-            <span class="meta"><span data-testid="trace-item-distance">${d.primary}</span>${area}</span></a></li>`;
-        })
-        .join("")
-    : `<li class="muted">No traces yet. Click "New trace" to draw one.</li>`;
+  setGroups(groupList);
+  renderList();
   list.onchange = onListChange;
   list.oninput = onListInput;
+  list.onclick = onListClick;
+  list.ondragstart = onDragStart;
+  list.ondragover = onDragOver;
+  list.ondrop = onDrop;
+  list.ondragend = () => markDrop(null);
   updateSelectionButtons();
   updateTotals();
   showSelection(false);
@@ -390,15 +388,35 @@ function updateSelectionButtons() {
 }
 
 async function setAll(on: boolean) {
-  listError("");
   if (on) for (const t of summaries) selected.add(t.id);
   else selected.clear();
-  for (const box of panel.querySelectorAll<HTMLInputElement>("[data-testid=trace-select]")) box.checked = on;
+  // Fit only when traces join, the same as a single checkbox.
+  await selectionChanged(on);
+}
+
+// Fit only when traces join, so an uncheck does not move the map.
+async function selectionChanged(fit: boolean) {
+  listError("");
   saveSelection();
+  syncChecks();
   updateSelectionButtons();
   updateTotals();
-  // Fit only when traces join, the same as a single checkbox.
-  await showSelection(on);
+  await showSelection(fit);
+}
+
+function syncChecks() {
+  for (const box of panel.querySelectorAll<HTMLInputElement>("[data-testid=trace-select]")) {
+    const id = box.closest("li")?.dataset.id;
+    box.checked = id !== undefined && selected.has(id);
+  }
+  for (const box of panel.querySelectorAll<HTMLInputElement>("[data-testid=group-select]")) {
+    const state = groupCheckState(
+      membersOf(groupIdOf(box)).map((t) => t.id),
+      selected,
+    );
+    box.checked = state === "all";
+    box.indeterminate = state === "some";
+  }
 }
 
 function rowTrace(target: EventTarget | null) {
@@ -418,6 +436,15 @@ function onListInput(e: Event) {
 }
 
 async function onListChange(e: Event) {
+  const el = e.target as HTMLInputElement | HTMLSelectElement;
+  switch (el.dataset.testid) {
+    case "group-select":
+      return onGroupCheck(el as HTMLInputElement);
+    case "group-menu":
+      return onGroupMenu(el as HTMLSelectElement);
+    case "trace-menu":
+      return onTraceMenu(el as HTMLSelectElement);
+  }
   const row = rowTrace(e.target);
   if (!row) return;
   const { input, trace } = row;
@@ -425,13 +452,10 @@ async function onListChange(e: Event) {
   if (input.type === "checkbox") {
     if (input.checked) selected.add(trace.id);
     else selected.delete(trace.id);
-    saveSelection();
-    updateSelectionButtons();
-    updateTotals();
-    // Fit only when a trace joins, so unchecking one does not move the map.
-    await showSelection(input.checked);
+    await selectionChanged(input.checked);
     return;
   }
+  if (input.type !== "color") return;
   try {
     const saved = await api.setColor(trace.id, input.value);
     trace.color = saved.color;
@@ -440,6 +464,276 @@ async function onListChange(e: Event) {
     listError(`Could not save the color: ${(err as Error).message}`);
   }
   drawSelection();
+}
+
+// ---------- Groups ----------
+// A group has no selected state of its own. Its checkbox shows the selection of its members, and a click on it
+// selects or deselects all of them. The browser turns an indeterminate box checked on click, so "some" goes to "all".
+
+const GROUPS_OPEN_KEY = "map-trace.groups-open";
+const TRACE_DRAG_TYPE = "application/x-map-trace-id";
+let groups: TraceGroup[] = [];
+const openGroups = new Set<string>(loadIds(GROUPS_OPEN_KEY));
+let renamingGroup: string | null = null;
+let confirmDeleteGroup: string | null = null;
+
+function sortGroups() {
+  groups.sort(
+    (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id),
+  );
+}
+
+function setGroups(list: TraceGroup[]) {
+  groups = list;
+  sortGroups();
+  const ids = new Set(list.map((g) => g.id));
+  for (const id of openGroups) if (!ids.has(id)) openGroups.delete(id);
+  saveIds(GROUPS_OPEN_KEY, openGroups);
+}
+
+function membersOf(groupId: string | undefined) {
+  return summaries.filter((t) => t.groupId === groupId);
+}
+
+function groupIdOf(el: Element) {
+  return el.closest<HTMLElement>("[data-group-id]")?.dataset.groupId;
+}
+
+function traceRow(t: TraceSummary) {
+  const d = formatDistance(t.distanceM);
+  const area =
+    t.areaAcres === null ? "" : ` · <span data-testid="trace-item-area">${formatAcres(t.areaAcres)}</span>`;
+  const moves = groups
+    .filter((g) => g.id !== t.groupId)
+    .map((g) => `<option value="${g.id}">Move to ${esc(g.name)}</option>`);
+  if (t.groupId) moves.push(`<option value="none">Remove from group</option>`);
+  const menu = moves.length
+    ? `<select class="menu" data-testid="trace-menu" aria-label="Group of ${esc(t.name)}">
+        <option value="" selected>⋯</option>${moves.join("")}</select>`
+    : "";
+  return `<li data-id="${t.id}" draggable="true">
+    <input type="checkbox" data-testid="trace-select" aria-label="Show ${esc(t.name)} on the map" />
+    <input type="color" data-testid="trace-color" aria-label="Color of ${esc(t.name)}" value="${t.color}" />
+    <a href="#/trace/${t.id}" data-testid="trace-item" draggable="false">
+    <span class="name">${esc(t.name)}</span>
+    <span class="meta"><span data-testid="trace-item-distance">${d.primary}</span>${area}</span></a>
+    ${menu}</li>`;
+}
+
+function groupRow(g: TraceGroup) {
+  const members = membersOf(g.id);
+  const open = openGroups.has(g.id);
+  const name =
+    renamingGroup === g.id
+      ? `<input class="rename" data-testid="group-name-input" maxlength="200" aria-label="Group name"
+          value="${esc(g.name)}" />`
+      : `<span class="name" data-testid="group-name">${esc(g.name)}</span>`;
+  const confirm =
+    confirmDeleteGroup === g.id
+      ? `<div class="confirm" data-testid="group-delete-confirm">
+          <p>Delete the group "${esc(g.name)}"? Its traces stay and move to Ungrouped.</p>
+          <div class="row end">
+            <button data-testid="group-delete-cancel">Cancel</button>
+            <button class="danger" data-testid="group-delete-yes">Delete group</button>
+          </div></div>`
+      : "";
+  return `<li class="group" data-group-id="${g.id}" data-drop-group="${g.id}" data-testid="group">
+    <div class="group-row" data-testid="group-row">
+      <button class="toggle" data-testid="group-toggle" aria-expanded="${open}"
+        aria-label="Expand or collapse ${esc(g.name)}">${open ? "▾" : "▸"}</button>
+      <input type="checkbox" data-testid="group-select" aria-label="Show all traces in ${esc(g.name)} on the map"
+        ${members.length ? "" : "disabled"} />
+      <span class="folder" aria-hidden="true">📁</span>
+      ${name}
+      <span class="meta" data-testid="group-count">${members.length}</span>
+      <select class="menu" data-testid="group-menu" aria-label="Actions for ${esc(g.name)}">
+        <option value="" selected>⋯</option><option value="rename">Rename</option><option value="delete">Delete</option>
+      </select>
+    </div>
+    ${confirm}
+    <ul class="traces members" data-testid="group-members" ${open ? "" : "hidden"}>
+      ${members.map(traceRow).join("") || `<li class="muted">Empty. Drag a trace here.</li>`}</ul></li>`;
+}
+
+function renderList() {
+  const list = panel.querySelector<HTMLElement>("[data-testid=trace-list]");
+  if (!list) return;
+  if (summaries.length === 0 && groups.length === 0) {
+    list.innerHTML = `<li class="muted">No traces yet. Click "New trace" to draw one.</li>`;
+    return;
+  }
+  // A trace whose group was deleted in another tab shows as ungrouped.
+  const groupIds = new Set(groups.map((g) => g.id));
+  const ungrouped = summaries.filter((t) => !t.groupId || !groupIds.has(t.groupId));
+  const empty = groups.length ? `<li class="muted">Drag a trace here to take it out of its group.</li>` : "";
+  list.innerHTML = `${groups.map(groupRow).join("")}
+    <li class="ungrouped" data-testid="ungrouped" data-drop-group="">
+      ${groups.length ? `<p class="heading" data-testid="ungrouped-heading">Ungrouped</p>` : ""}
+      <ul class="traces">${ungrouped.map(traceRow).join("") || empty}</ul></li>`;
+  syncChecks();
+}
+
+async function newGroup() {
+  listError("");
+  try {
+    const g = await api.createGroup("New group");
+    groups.push(g);
+    sortGroups();
+    openGroups.add(g.id);
+    saveIds(GROUPS_OPEN_KEY, openGroups);
+    startRename(g.id);
+  } catch (err) {
+    listError(`Could not create the group: ${(err as Error).message}`);
+  }
+}
+
+function startRename(id: string) {
+  renamingGroup = id;
+  confirmDeleteGroup = null;
+  renderList();
+  const input = panel.querySelector<HTMLInputElement>("[data-testid=group-name-input]");
+  if (!input) return;
+  input.focus();
+  input.select();
+  // renderList removes the input, which fires blur, so finish runs once.
+  let done = false;
+  const finish = async (keep: boolean) => {
+    if (done) return;
+    done = true;
+    const group = groups.find((g) => g.id === id);
+    const name = input.value.trim();
+    if (keep && group && name && name !== group.name) {
+      try {
+        group.name = (await api.renameGroup(id, name)).name;
+        sortGroups();
+      } catch (err) {
+        listError(`Could not rename the group: ${(err as Error).message}`);
+      }
+    }
+    renamingGroup = null;
+    renderList();
+  };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter") finish(true);
+    else if (e.key === "Escape") finish(false);
+  };
+  input.onblur = () => finish(true);
+}
+
+async function removeGroup(id: string) {
+  listError("");
+  try {
+    await api.removeGroup(id);
+  } catch (err) {
+    listError(`Could not delete the group: ${(err as Error).message}`);
+    return;
+  }
+  groups = groups.filter((g) => g.id !== id);
+  for (const t of summaries) if (t.groupId === id) t.groupId = null;
+  openGroups.delete(id);
+  saveIds(GROUPS_OPEN_KEY, openGroups);
+  confirmDeleteGroup = null;
+  renderList();
+}
+
+async function onGroupCheck(box: HTMLInputElement) {
+  for (const t of membersOf(groupIdOf(box))) {
+    if (box.checked) selected.add(t.id);
+    else selected.delete(t.id);
+  }
+  await selectionChanged(box.checked);
+}
+
+function onGroupMenu(menu: HTMLSelectElement) {
+  const id = groupIdOf(menu);
+  const action = menu.value;
+  menu.value = "";
+  if (!id) return;
+  if (action === "rename") startRename(id);
+  else if (action === "delete") {
+    confirmDeleteGroup = id;
+    renderList();
+  }
+}
+
+function onTraceMenu(menu: HTMLSelectElement) {
+  const row = rowTrace(menu);
+  const choice = menu.value;
+  menu.value = "";
+  if (row && choice) moveTrace(row.trace, choice === "none" ? null : choice);
+}
+
+function onListClick(e: MouseEvent) {
+  const button = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+  const id = button && groupIdOf(button);
+  if (!button || !id) return;
+  if (button.dataset.testid === "group-toggle") {
+    const open = !openGroups.has(id);
+    if (open) openGroups.add(id);
+    else openGroups.delete(id);
+    saveIds(GROUPS_OPEN_KEY, openGroups);
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? "▾" : "▸";
+    const members = button.closest("li")?.querySelector<HTMLElement>("[data-testid=group-members]");
+    if (members) members.hidden = !open;
+  } else if (button.dataset.testid === "group-delete-cancel") {
+    confirmDeleteGroup = null;
+    renderList();
+  } else if (button.dataset.testid === "group-delete-yes") {
+    removeGroup(id);
+  }
+}
+
+// The row moves at once. If the save fails, it moves back.
+async function moveTrace(trace: TraceSummary, groupId: string | null) {
+  if (trace.groupId === groupId) return;
+  listError("");
+  const before = trace.groupId;
+  trace.groupId = groupId;
+  renderList();
+  try {
+    await api.setGroup(trace.id, groupId);
+  } catch (err) {
+    trace.groupId = before;
+    renderList();
+    listError(`Could not move the trace: ${(err as Error).message}`);
+  }
+}
+
+function onDragStart(e: DragEvent) {
+  const id = (e.target as HTMLElement).closest<HTMLElement>("li[data-id]")?.dataset.id;
+  if (!id || !e.dataTransfer) return;
+  e.dataTransfer.setData(TRACE_DRAG_TYPE, id);
+  e.dataTransfer.effectAllowed = "move";
+}
+
+// Only a trace row from this list is accepted. A drop on a group (its row or its members) moves the trace into it.
+// A drop on the ungrouped area takes it out of its group.
+function dropTarget(e: DragEvent) {
+  if (!e.dataTransfer?.types.includes(TRACE_DRAG_TYPE)) return null;
+  return (e.target as HTMLElement).closest<HTMLElement>("[data-drop-group]");
+}
+
+function markDrop(target: HTMLElement | null) {
+  for (const el of panel.querySelectorAll(".drop-over")) if (el !== target) el.classList.remove("drop-over");
+  target?.classList.add("drop-over");
+}
+
+function onDragOver(e: DragEvent) {
+  const target = dropTarget(e);
+  markDrop(target);
+  if (!target || !e.dataTransfer) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "move";
+}
+
+function onDrop(e: DragEvent) {
+  const target = dropTarget(e);
+  markDrop(null);
+  if (!target || !e.dataTransfer) return;
+  e.preventDefault();
+  const trace = summaries.find((t) => t.id === e.dataTransfer?.getData(TRACE_DRAG_TYPE));
+  if (trace) moveTrace(trace, target.dataset.dropGroup || null);
 }
 
 // ---------- Edit view ----------
