@@ -246,3 +246,22 @@ button.link {
     border-top: 1px solid #1f2937;
   }
 }
+
+#toast {
+  position: fixed;
+  bottom: 24px;
+  left: calc(340px + (100% - 340px) / 2);
+  transform: translateX(-50%);
+  z-index: 10;
+  max-width: 360px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--panel);
+  border: 1px solid var(--danger);
+  color: var(--text);
+  font-size: 13px;
+  pointer-events: none;
+}
+#toast:empty {
+  display: none;
+}
