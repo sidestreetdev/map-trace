@@ -1,7 +1,15 @@
-import { measure, type Path } from "@map-trace/geo";
+import {
+  DIVIDER_PROBLEM_MESSAGES,
+  findDividerProblem,
+  type Measurement,
+  measure,
+  type Path,
+  traceDistanceM,
+} from "@map-trace/geo";
 import Fastify, { type FastifyInstance } from "fastify";
 import type pg from "pg";
 import { pickColor } from "./color.ts";
+import { type SectionInput, syncSections, UnprocessableError } from "./sections.ts";
 
 const point = {
   type: "array",
@@ -15,6 +23,7 @@ const point = {
 } as const;
 
 const color = { type: "string", pattern: "^#[0-9a-fA-F]{6}$" } as const;
+const uuid = { type: "string", format: "uuid" } as const;
 
 const traceBody = {
   type: "object",
@@ -28,6 +37,23 @@ const traceBody = {
       minItems: 1,
       maxItems: 500,
       items: { type: "array", minItems: 2, maxItems: 10000, items: point },
+    },
+    // Divider rules (see findDividerProblem) give 422, the same as the closed-ring rule, so the schema checks only
+    // the shape here.
+    dividers: {
+      type: "array",
+      maxItems: 500,
+      items: { type: "array", maxItems: 10000, items: point },
+    },
+    sections: {
+      type: "array",
+      maxItems: 1000,
+      items: {
+        type: "object",
+        required: ["name", "anchor"],
+        additionalProperties: false,
+        properties: { id: uuid, name: { type: "string", minLength: 1, maxLength: 200 }, anchor: point },
+      },
     },
   },
 } as const;
@@ -89,6 +115,17 @@ interface TraceBody {
   name: string;
   color?: string;
   paths: Path[];
+  dividers?: Path[];
+  sections?: SectionInput[];
+}
+
+interface SectionDto {
+  id: string;
+  name: string;
+  areaAcres: number;
+  perimeterM: number;
+  anchor?: [number, number];
+  ring?: Path;
 }
 
 interface TraceRow {
@@ -103,12 +140,25 @@ interface TraceRow {
   created_at: Date;
   updated_at: Date;
   geojson?: string;
+  dividers_geojson?: string | null;
+  sections?: SectionDto[];
 }
 
 const COLUMNS =
   "id, name, color, group_id, is_closed, distance_m, area_acres, position, created_at, updated_at";
-// 15 digits keeps the stored doubles exact, so a closed ring stays closed on the way back.
-const WITH_GEOM = `${COLUMNS}, ST_AsGeoJSON(geom, 15) AS geojson`;
+const SECTIONS = `COALESCE((
+  SELECT json_agg(json_build_object('id', s.id, 'name', s.name, 'areaAcres', s.area_acres,
+                                    'perimeterM', s.perimeter_m) ORDER BY s.seq)
+  FROM trace_sections s WHERE s.trace_id = traces.id), '[]'::json) AS sections`;
+// 15 digits keeps the stored doubles exact, so a closed ring stays closed on the way back, and a divider end stays
+// equal to its ring vertex.
+const WITH_GEOM = `${COLUMNS}, ST_AsGeoJSON(geom, 15) AS geojson, ST_AsGeoJSON(dividers, 15) AS dividers_geojson,
+  COALESCE((
+    SELECT json_agg(json_build_object('id', s.id, 'name', s.name, 'areaAcres', s.area_acres,
+                                      'perimeterM', s.perimeter_m,
+                                      'anchor', ST_AsGeoJSON(s.anchor, 15)::json -> 'coordinates',
+                                      'ring', ST_AsGeoJSON(s.geom, 15)::json -> 'coordinates' -> 0) ORDER BY s.seq)
+    FROM trace_sections s WHERE s.trace_id = traces.id), '[]'::json) AS sections`;
 
 function toDto(row: TraceRow) {
   return {
@@ -122,7 +172,15 @@ function toDto(row: TraceRow) {
     position: row.position,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
-    ...(row.geojson ? { paths: (JSON.parse(row.geojson) as { coordinates: Path[] }).coordinates } : {}),
+    ...(row.sections ? { sections: row.sections } : {}),
+    ...(row.geojson
+      ? {
+          paths: (JSON.parse(row.geojson) as { coordinates: Path[] }).coordinates,
+          dividers: row.dividers_geojson
+            ? (JSON.parse(row.dividers_geojson) as { coordinates: Path[] }).coordinates
+            : [],
+        }
+      : {}),
   };
 }
 
@@ -142,18 +200,42 @@ function isForeignKeyError(err: unknown) {
   return (err as { code?: string }).code === "23503";
 }
 
-function measureOrReject(body: TraceBody) {
+/** The stored numbers of a trace. The distance is the total fence: the paths plus the dividers. */
+function measureOrReject(body: TraceBody): Measurement {
   const m = measure(body.paths);
-  if (m.kind === "self-intersecting") {
-    const err = new Error("Ring crosses itself") as Error & { statusCode: number };
-    err.statusCode = 422;
-    throw err;
-  }
-  return m;
+  if (m.kind === "self-intersecting") throw new UnprocessableError("Ring crosses itself");
+  const dividers = body.dividers ?? [];
+  const problem = findDividerProblem(m.kind === "closed" ? (body.paths[0] as Path) : null, dividers);
+  if (problem) throw new UnprocessableError(DIVIDER_PROBLEM_MESSAGES[problem]);
+  return { ...m, distanceM: m.distanceM + traceDistanceM(dividers) };
 }
 
 function geomParam(paths: Path[]) {
   return JSON.stringify({ type: "MultiLineString", coordinates: paths });
+}
+
+function dividersParam(dividers: Path[] | undefined) {
+  return dividers?.length ? geomParam(dividers) : null;
+}
+
+async function inTransaction<T>(pool: pg.Pool, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+async function fetchTrace(db: pg.Pool | pg.PoolClient, id: string): Promise<TraceRow | undefined> {
+  const { rows } = await db.query<TraceRow>(`SELECT ${WITH_GEOM} FROM traces WHERE id = $1`, [id]);
+  return rows[0];
 }
 
 export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): FastifyInstance {
@@ -165,7 +247,9 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
   });
 
   app.get("/api/traces", async () => {
-    const { rows } = await pool.query<TraceRow>(`SELECT ${COLUMNS} FROM traces ORDER BY updated_at DESC`);
+    const { rows } = await pool.query<TraceRow>(
+      `SELECT ${COLUMNS}, ${SECTIONS} FROM traces ORDER BY updated_at DESC`,
+    );
     return rows.map(toDto);
   });
 
@@ -173,11 +257,9 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
     "/api/traces/:id",
     { schema: { params: idParams } },
     async (req, reply) => {
-      const { rows } = await pool.query<TraceRow>(`SELECT ${WITH_GEOM} FROM traces WHERE id = $1`, [
-        req.params.id,
-      ]);
-      if (!rows[0]) return reply.code(404).send({ message: "Trace not found" });
-      return toDto(rows[0]);
+      const row = await fetchTrace(pool, req.params.id);
+      if (!row) return reply.code(404).send({ message: "Trace not found" });
+      return toDto(row);
     },
   );
 
@@ -185,13 +267,27 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
     const m = measureOrReject(req.body);
     const used = (await pool.query<{ color: string }>("SELECT DISTINCT color FROM traces")).rows;
     const c = req.body.color?.toLowerCase() ?? pickColor(used.map((r) => r.color));
-    const { rows } = await pool.query<TraceRow>(
-      `INSERT INTO traces (name, color, geom, is_closed, distance_m, area_acres)
-       VALUES ($1, $2, ST_SetSRID(ST_GeomFromGeoJSON($3), 4326), $4, $5, $6)
-       RETURNING ${WITH_GEOM}`,
-      [req.body.name, c, geomParam(req.body.paths), m.kind === "closed", m.distanceM, m.areaAcres],
-    );
-    return reply.code(201).send(toDto(rows[0] as TraceRow));
+    const row = await inTransaction(pool, async (client) => {
+      const { rows } = await client.query<{ id: string }>(
+        `INSERT INTO traces (name, color, geom, is_closed, distance_m, area_acres, dividers)
+         VALUES ($1, $2, ST_SetSRID(ST_GeomFromGeoJSON($3), 4326), $4, $5, $6,
+                 ST_SetSRID(ST_GeomFromGeoJSON($7), 4326))
+         RETURNING id`,
+        [
+          req.body.name,
+          c,
+          geomParam(req.body.paths),
+          m.kind === "closed",
+          m.distanceM,
+          m.areaAcres,
+          dividersParam(req.body.dividers),
+        ],
+      );
+      const id = (rows[0] as { id: string }).id;
+      await syncSections(client, id, req.body.sections);
+      return fetchTrace(client, id);
+    });
+    return reply.code(201).send(toDto(row as TraceRow));
   });
 
   app.put<{ Params: { id: string }; Body: TraceBody }>(
@@ -199,30 +295,37 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
     { schema: { params: idParams, body: traceBody } },
     async (req, reply) => {
       const m = measureOrReject(req.body);
-      const { rows } = await pool.query<TraceRow>(
-        `UPDATE traces
-         SET name = $2, geom = ST_SetSRID(ST_GeomFromGeoJSON($3), 4326), is_closed = $4,
-             distance_m = $5, area_acres = $6, color = COALESCE($7, color), updated_at = now()
-         WHERE id = $1
-         RETURNING ${WITH_GEOM}`,
-        [
-          req.params.id,
-          req.body.name,
-          geomParam(req.body.paths),
-          m.kind === "closed",
-          m.distanceM,
-          m.areaAcres,
-          req.body.color?.toLowerCase() ?? null,
-        ],
-      );
-      if (!rows[0]) return reply.code(404).send({ message: "Trace not found" });
-      return toDto(rows[0]);
+      const row = await inTransaction(pool, async (client) => {
+        const { rowCount } = await client.query(
+          `UPDATE traces
+           SET name = $2, geom = ST_SetSRID(ST_GeomFromGeoJSON($3), 4326), is_closed = $4,
+               distance_m = $5, area_acres = $6, color = COALESCE($7, color),
+               dividers = ST_SetSRID(ST_GeomFromGeoJSON($8), 4326), updated_at = now()
+           WHERE id = $1`,
+          [
+            req.params.id,
+            req.body.name,
+            geomParam(req.body.paths),
+            m.kind === "closed",
+            m.distanceM,
+            m.areaAcres,
+            req.body.color?.toLowerCase() ?? null,
+            dividersParam(req.body.dividers),
+          ],
+        );
+        if (!rowCount) return null;
+        await syncSections(client, req.params.id, req.body.sections);
+        return fetchTrace(client, req.params.id);
+      });
+      if (!row) return reply.code(404).send({ message: "Trace not found" });
+      return toDto(row);
     },
   );
 
-  // Ids that match no trace are ignored, so a trace deleted in another tab does not break the totals.
-  // The union runs in the plane on lon/lat, then the area is measured on the ellipsoid. At field scale the
-  // difference to a true geodesic union is far below the 0.01 ac the UI cares about.
+  // Ids can name traces or sections. Ids that match nothing are ignored, so a trace deleted in another tab does not
+  // break the totals. The unions run in the plane on lon/lat, then area and length are measured on the ellipsoid. At
+  // field scale the difference to a true geodesic union is far below what the UI shows. Sections share exact
+  // coordinates with their ring and dividers, so the union of the linework counts a shared fence once.
   app.post<{ Body: { ids: string[] } }>(
     "/api/traces/summary",
     { schema: { body: summaryBody } },
@@ -232,13 +335,24 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
         distance_m: number;
         summed_acres: number | null;
         covered_acres: number | null;
+        covered_distance_m: number;
       }>(
-        `SELECT count(*)::int AS count,
+        `WITH items AS (
+           SELECT distance_m, area_acres,
+                  CASE WHEN is_closed THEN ST_MakePolygon(ST_GeometryN(geom, 1)) END AS area_geom,
+                  CASE WHEN dividers IS NULL THEN geom ELSE ST_CollectionExtract(ST_Collect(geom, dividers), 2) END
+                    AS line_geom
+           FROM traces WHERE id = ANY($1::uuid[])
+           UNION ALL
+           SELECT perimeter_m, area_acres, geom, ST_Boundary(geom)
+           FROM trace_sections WHERE id = ANY($1::uuid[])
+         )
+         SELECT count(*)::int AS count,
                 COALESCE(sum(distance_m), 0) AS distance_m,
                 sum(area_acres) AS summed_acres,
-                ST_Area(ST_Union(CASE WHEN is_closed THEN ST_MakePolygon(ST_GeometryN(geom, 1)) END)::geography, true)
-                  / 4046.8564224 AS covered_acres
-         FROM traces WHERE id = ANY($1::uuid[])`,
+                ST_Area(ST_Union(area_geom)::geography, true) / 4046.8564224 AS covered_acres,
+                COALESCE(ST_Length(ST_Union(line_geom)::geography, true), 0) AS covered_distance_m
+         FROM items`,
         [req.body.ids],
       );
       const r = rows[0] as NonNullable<(typeof rows)[number]>;
@@ -247,6 +361,7 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
         distanceM: r.distance_m,
         summedAcres: r.summed_acres,
         coveredAcres: r.covered_acres,
+        coveredDistanceM: r.covered_distance_m,
       };
     },
   );
