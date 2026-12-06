@@ -3,6 +3,7 @@ import type { Path } from "@map-trace/geo";
 export interface TraceSummary {
   id: string;
   name: string;
+  color: string;
   isClosed: boolean;
   distanceM: number;
   areaAcres: number | null;
@@ -32,5 +33,6 @@ export const api = {
   create: (name: string, paths: Path[]) => call<Trace>("POST", "/api/traces", { name, paths }),
   update: (id: string, name: string, paths: Path[]) =>
     call<Trace>("PUT", `/api/traces/${id}`, { name, paths }),
+  setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
   remove: (id: string) => call<void>("DELETE", `/api/traces/${id}`),
 };
