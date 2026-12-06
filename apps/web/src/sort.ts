@@ -53,13 +53,17 @@ export function sortTraces<T extends SortableTrace>(traces: readonly T[], settin
   );
 }
 
-/** Returns the ids with the item at fromIndex moved to toIndex. */
-export function moveId(ids: readonly string[], fromIndex: number, toIndex: number): string[] {
-  const next = [...ids];
-  const [moved] = next.splice(fromIndex, 1);
-  if (moved === undefined) return next;
-  next.splice(Math.max(0, Math.min(toIndex, next.length)), 0, moved);
-  return next;
+/** Returns the ids with movedId taken out and put just above or below targetId. */
+export function placeId(
+  ids: readonly string[],
+  movedId: string,
+  targetId: string,
+  place: "above" | "below",
+): string[] {
+  if (movedId === targetId || !ids.includes(movedId) || !ids.includes(targetId)) return [...ids];
+  const rest = ids.filter((id) => id !== movedId);
+  const at = rest.indexOf(targetId) + (place === "above" ? 0 : 1);
+  return [...rest.slice(0, at), movedId, ...rest.slice(at)];
 }
 
 /** Reads a stored setting. Bad or missing parts fall back to the default. */

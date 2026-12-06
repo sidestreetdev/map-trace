@@ -9,6 +9,9 @@ export interface TraceSummary {
   isClosed: boolean;
   distanceM: number;
   areaAcres: number | null;
+  /** Place in the custom order. Lower comes first. */
+  position: number;
+  createdAt: string;
   updatedAt: string;
 }
 
@@ -52,6 +55,7 @@ export const api = {
     call<Trace>("PUT", `/api/traces/${id}`, { name, paths }),
   setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
   summarize: (ids: string[]) => call<SelectionSummary>("POST", "/api/traces/summary", { ids }),
+  reorder: (ids: string[]) => call<void>("PUT", "/api/traces/order", { ids }),
   remove: (id: string) => call<void>("DELETE", `/api/traces/${id}`),
   setGroup: (id: string, groupId: string | null) =>
     call<TraceSummary>("PATCH", `/api/traces/${id}`, { groupId }),

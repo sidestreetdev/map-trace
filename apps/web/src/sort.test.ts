@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SORT, moveId, parseSortSetting, type SortableTrace, sortTraces } from "./sort.ts";
+import { DEFAULT_SORT, parseSortSetting, placeId, type SortableTrace, sortTraces } from "./sort.ts";
 
 function trace(id: string, overrides: Partial<SortableTrace> = {}): SortableTrace {
   return {
@@ -65,21 +65,25 @@ describe("sortTraces", () => {
   });
 });
 
-describe("moveId", () => {
-  it("moves an item down", () => {
-    expect(moveId(["a", "b", "c"], 0, 2)).toEqual(["b", "c", "a"]);
+describe("placeId", () => {
+  it("puts an id above a later id", () => {
+    expect(placeId(["a", "b", "c"], "c", "a", "above")).toEqual(["c", "a", "b"]);
   });
 
-  it("moves an item up", () => {
-    expect(moveId(["a", "b", "c"], 2, 0)).toEqual(["c", "a", "b"]);
+  it("puts an id below a later id", () => {
+    expect(placeId(["a", "b", "c"], "a", "c", "below")).toEqual(["b", "c", "a"]);
   });
 
-  it("clamps a target past the end", () => {
-    expect(moveId(["a", "b", "c"], 0, 9)).toEqual(["b", "c", "a"]);
+  it("puts an id above the next id without a change", () => {
+    expect(placeId(["a", "b", "c"], "a", "b", "above")).toEqual(["a", "b", "c"]);
   });
 
-  it("returns the same order for a source index out of range", () => {
-    expect(moveId(["a", "b"], 5, 0)).toEqual(["a", "b"]);
+  it("returns the same order when the target is the moved id", () => {
+    expect(placeId(["a", "b"], "a", "a", "below")).toEqual(["a", "b"]);
+  });
+
+  it("returns the same order for an unknown id", () => {
+    expect(placeId(["a", "b"], "x", "a", "above")).toEqual(["a", "b"]);
   });
 });
 

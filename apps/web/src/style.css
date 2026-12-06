@@ -395,3 +395,34 @@ button.link {
 .maplibregl-user-location-accuracy-circle {
   pointer-events: none;
 }
+
+.sort label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.sort select {
+  font: inherit;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid #374151;
+  background: #1f2937;
+  color: var(--text);
+  cursor: pointer;
+}
+.traces .drag {
+  flex: none;
+  padding: 4px 2px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  cursor: grab;
+  letter-spacing: -3px;
+}
+.traces li[data-drop="above"] {
+  box-shadow: 0 -2px 0 var(--accent);
+}
+.traces li[data-drop="below"] {
+  box-shadow: 0 2px 0 var(--accent);
+}
