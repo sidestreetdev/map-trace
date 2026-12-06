@@ -295,7 +295,7 @@ describe("sections", () => {
       relClose(body.summedAcres, t.areaAcres * 2, 1e-9);
     });
 
-    it("gives the area of one selected section", async () => {
+    it("gives the area and the perimeter as covered fence for one selected section of a divided trace", async () => {
       const t = await createOk([[S, N]]);
       const west = sectionWest(t);
       const body = await summarize([west.id]);
