@@ -70,6 +70,21 @@ const summaryBody = {
   },
 } as const;
 
+const orderBody = {
+  type: "object",
+  required: ["ids"],
+  additionalProperties: false,
+  properties: {
+    ids: {
+      type: "array",
+      minItems: 1,
+      maxItems: 10000,
+      uniqueItems: true,
+      items: { type: "string", format: "uuid" },
+    },
+  },
+} as const;
+
 interface TraceBody {
   name: string;
   color?: string;
@@ -84,12 +99,14 @@ interface TraceRow {
   is_closed: boolean;
   distance_m: number;
   area_acres: number | null;
+  position: number;
   created_at: Date;
   updated_at: Date;
   geojson?: string;
 }
 
-const COLUMNS = "id, name, color, group_id, is_closed, distance_m, area_acres, created_at, updated_at";
+const COLUMNS =
+  "id, name, color, group_id, is_closed, distance_m, area_acres, position, created_at, updated_at";
 // 15 digits keeps the stored doubles exact, so a closed ring stays closed on the way back.
 const WITH_GEOM = `${COLUMNS}, ST_AsGeoJSON(geom, 15) AS geojson`;
 
@@ -102,6 +119,7 @@ function toDto(row: TraceRow) {
     isClosed: row.is_closed,
     distanceM: row.distance_m,
     areaAcres: row.area_acres,
+    position: row.position,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     ...(row.geojson ? { paths: (JSON.parse(row.geojson) as { coordinates: Path[] }).coordinates } : {}),
@@ -230,6 +248,22 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
         summedAcres: r.summed_acres,
         coveredAcres: r.covered_acres,
       };
+    },
+  );
+
+  // The browser sends every id in the new order, so the positions become 0..n-1 with no gaps or ties.
+  // The order is a view choice, not an edit, so updated_at stays the same. Ids that match no trace are ignored.
+  app.put<{ Body: { ids: string[] } }>(
+    "/api/traces/order",
+    { schema: { body: orderBody } },
+    async (req, reply) => {
+      await pool.query(
+        `UPDATE traces t SET position = o.n - 1
+         FROM unnest($1::uuid[]) WITH ORDINALITY AS o(id, n)
+         WHERE t.id = o.id`,
+        [req.body.ids],
+      );
+      return reply.code(204).send();
     },
   );
 

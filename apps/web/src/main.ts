@@ -16,6 +16,15 @@ import {
 } from "./editor.ts";
 import { type FillState, type ShownTrace, TraceMap, UNSAVED_COLOR, type VertexInfo } from "./map.ts";
 import { groupCheckState, selectionButtons } from "./selection.ts";
+import {
+  parseSortSetting,
+  placeId,
+  SortDirection,
+  SortMode,
+  type SortSetting,
+  sortHasDirection,
+  sortTraces,
+} from "./sort.ts";
 import "./style.css";
 
 // A second click this close to the last point ends the path (this is how double-click works).
@@ -310,12 +319,31 @@ async function showList(error?: string) {
       <button data-testid="deselect-all" disabled>Deselect all</button>
     </div>
     <p class="error" data-testid="list-error" role="alert">${error ? esc(error) : ""}</p>
+    <div class="row sort">
+      <label>Sort
+        <select data-testid="trace-sort">
+          <option value="${SortMode.Name}">Name</option>
+          <option value="${SortMode.Created}">Created</option>
+          <option value="${SortMode.Modified}">Last modified</option>
+          <option value="${SortMode.Custom}">Custom</option>
+        </select></label>
+      <button data-testid="sort-direction"></button>
+    </div>
     <ul class="traces" data-testid="trace-list"><li class="muted">Loading…</li></ul>`;
   $<HTMLButtonElement>("[data-testid=new-trace]").onclick = () => go("#/new");
   $<HTMLButtonElement>("[data-testid=new-group]").onclick = newGroup;
   $<HTMLButtonElement>("[data-testid=fit-selection]").onclick = fitSelection;
   $<HTMLButtonElement>("[data-testid=select-all]").onclick = () => setAll(true);
   $<HTMLButtonElement>("[data-testid=deselect-all]").onclick = () => setAll(false);
+  const sortSelect = $<HTMLSelectElement>("[data-testid=trace-sort]");
+  sortSelect.value = sortSetting.mode;
+  sortSelect.onchange = () => changeSort({ ...sortSetting, mode: sortSelect.value as SortMode });
+  $<HTMLButtonElement>("[data-testid=sort-direction]").onclick = () =>
+    changeSort({
+      ...sortSetting,
+      direction: sortSetting.direction === SortDirection.Asc ? SortDirection.Desc : SortDirection.Asc,
+    });
+  updateSortDirectionButton();
   let traces: TraceSummary[];
   let groupList: TraceGroup[];
   try {
@@ -337,6 +365,7 @@ async function showList(error?: string) {
   list.ondragover = onDragOver;
   list.ondrop = onDrop;
   list.ondragend = () => markDrop(null);
+  list.onkeydown = onListKeyDown;
   updateSelectionButtons();
   updateTotals();
   showSelection(false);
@@ -511,7 +540,12 @@ function traceRow(t: TraceSummary) {
     ? `<select class="menu" data-testid="trace-menu" aria-label="Group of ${esc(t.name)}">
         <option value="" selected>⋯</option>${moves.join("")}</select>`
     : "";
-  return `<li data-id="${t.id}" draggable="true">
+  const handle =
+    sortSetting.mode === SortMode.Custom
+      ? `<button class="drag" data-testid="trace-drag" title="Drag, or press Alt+Up or Alt+Down"
+          aria-label="Move ${esc(t.name)}. Press Alt+Up or Alt+Down.">⋮⋮</button>`
+      : "";
+  return `<li data-id="${t.id}" draggable="true">${handle}
     <input type="checkbox" data-testid="trace-select" aria-label="Show ${esc(t.name)} on the map" />
     <input type="color" data-testid="trace-color" aria-label="Color of ${esc(t.name)}" value="${t.color}" />
     <a href="#/trace/${t.id}" data-testid="trace-item" draggable="false">
@@ -552,7 +586,7 @@ function groupRow(g: TraceGroup) {
     </div>
     ${confirm}
     <ul class="traces members" data-testid="group-members" ${open ? "" : "hidden"}>
-      ${members.map(traceRow).join("") || `<li class="muted">Empty. Drag a trace here.</li>`}</ul></li>`;
+      ${sortTraces(members, sortSetting).map(traceRow).join("") || `<li class="muted">Empty. Drag a trace here.</li>`}</ul></li>`;
 }
 
 function renderList() {
@@ -569,7 +603,7 @@ function renderList() {
   list.innerHTML = `${groups.map(groupRow).join("")}
     <li class="ungrouped" data-testid="ungrouped" data-drop-group="">
       ${groups.length ? `<p class="heading" data-testid="ungrouped-heading">Ungrouped</p>` : ""}
-      <ul class="traces">${ungrouped.map(traceRow).join("") || empty}</ul></li>`;
+      <ul class="traces">${sortTraces(ungrouped, sortSetting).map(traceRow).join("") || empty}</ul></li>`;
   syncChecks();
 }
 
@@ -707,16 +741,30 @@ function onDragStart(e: DragEvent) {
   e.dataTransfer.effectAllowed = "move";
 }
 
-// Only a trace row from this list is accepted. A drop on a group (its row or its members) moves the trace into it.
-// A drop on the ungrouped area takes it out of its group.
-function dropTarget(e: DragEvent) {
+type DropTarget =
+  | { kind: "place"; row: HTMLElement; place: "above" | "below" }
+  | { kind: "group"; area: HTMLElement };
+
+// Only a trace row from this list is accepted. In Custom, a drop on a trace row puts the trace above or below that
+// row, and into the group of that row. Otherwise a drop on a group (its row or its members) moves the trace into
+// it, and a drop on the ungrouped area takes it out of its group.
+function dropTarget(e: DragEvent): DropTarget | null {
   if (!e.dataTransfer?.types.includes(TRACE_DRAG_TYPE)) return null;
-  return (e.target as HTMLElement).closest<HTMLElement>("[data-drop-group]");
+  const el = e.target as HTMLElement;
+  const row = el.closest<HTMLElement>("li[data-id]");
+  if (row && sortSetting.mode === SortMode.Custom) {
+    const box = row.getBoundingClientRect();
+    return { kind: "place", row, place: e.clientY < box.top + box.height / 2 ? "above" : "below" };
+  }
+  const area = el.closest<HTMLElement>("[data-drop-group]");
+  return area ? { kind: "group", area } : null;
 }
 
-function markDrop(target: HTMLElement | null) {
-  for (const el of panel.querySelectorAll(".drop-over")) if (el !== target) el.classList.remove("drop-over");
-  target?.classList.add("drop-over");
+function markDrop(target: DropTarget | null) {
+  for (const el of panel.querySelectorAll(".drop-over")) el.classList.remove("drop-over");
+  for (const el of panel.querySelectorAll<HTMLElement>("li[data-drop]")) delete el.dataset.drop;
+  if (target?.kind === "group") target.area.classList.add("drop-over");
+  if (target?.kind === "place") target.row.dataset.drop = target.place;
 }
 
 function onDragOver(e: DragEvent) {
@@ -733,7 +781,101 @@ function onDrop(e: DragEvent) {
   if (!target || !e.dataTransfer) return;
   e.preventDefault();
   const trace = summaries.find((t) => t.id === e.dataTransfer?.getData(TRACE_DRAG_TYPE));
-  if (trace) moveTrace(trace, target.dataset.dropGroup || null);
+  if (!trace) return;
+  if (target.kind === "group") {
+    moveTrace(trace, target.area.dataset.dropGroup || null);
+    return;
+  }
+  const groupId = target.row.closest<HTMLElement>("[data-drop-group]")?.dataset.dropGroup || null;
+  const ids = placeId(shownTraceIds(), trace.id, target.row.dataset.id as string, target.place);
+  saveCustomOrder({ ids, trace, groupId });
+}
+
+// Alt+Up and Alt+Down move a trace one place inside its own group or the ungrouped list.
+function onListKeyDown(e: KeyboardEvent) {
+  if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+  const row = (e.target as HTMLElement)
+    .closest("[data-testid=trace-drag]")
+    ?.closest<HTMLElement>("li[data-id]");
+  const trace = summaries.find((t) => t.id === row?.dataset.id);
+  if (!row || !trace) return;
+  e.preventDefault();
+  const up = e.key === "ArrowUp";
+  const neighborId = (up ? row.previousElementSibling : row.nextElementSibling)?.getAttribute("data-id");
+  if (!neighborId) return;
+  const ids = placeId(shownTraceIds(), trace.id, neighborId, up ? "above" : "below");
+  saveCustomOrder({ ids, trace, groupId: trace.groupId });
+  panel.querySelector<HTMLElement>(`li[data-id="${trace.id}"] [data-testid=trace-drag]`)?.focus();
+}
+
+// ---------- Sort ----------
+// Kept in localStorage like the selection, so each browser keeps its own choice. The custom order itself is on
+// the server. Groups always show in name order. The sort applies inside each group and inside the ungrouped list.
+
+const SORT_KEY = "map-trace.sort";
+let sortSetting: SortSetting = loadSortSetting();
+
+function loadSortSetting(): SortSetting {
+  try {
+    return parseSortSetting(localStorage.getItem(SORT_KEY));
+  } catch {
+    return parseSortSetting(null);
+  }
+}
+
+function changeSort(next: SortSetting) {
+  sortSetting = next;
+  try {
+    localStorage.setItem(SORT_KEY, JSON.stringify(next));
+  } catch {
+    // Storage can be blocked.
+  }
+  updateSortDirectionButton();
+  renderList();
+}
+
+function updateSortDirectionButton() {
+  const button = panel.querySelector<HTMLButtonElement>("[data-testid=sort-direction]");
+  if (!button) return;
+  const asc = sortSetting.direction === SortDirection.Asc;
+  button.hidden = !sortHasDirection(sortSetting.mode);
+  button.textContent = asc ? "↑ Asc" : "↓ Desc";
+  button.setAttribute(
+    "aria-label",
+    asc ? "Sorted ascending. Click to sort descending." : "Sorted descending. Click to sort ascending.",
+  );
+}
+
+/** Every trace id in display order, members of collapsed groups included. */
+function shownTraceIds(): string[] {
+  return [...panel.querySelectorAll<HTMLElement>("[data-testid=trace-list] li[data-id]")].map(
+    (li) => li.dataset.id as string,
+  );
+}
+
+// The list changes at once and the saves follow. Saves run one after another, so an older order cannot land after
+// a newer one. The server gets every id, so the positions have no gaps or ties. On a failed save the list loads
+// again from the server, because a group move and an order can fail apart.
+let orderSaves = Promise.resolve();
+
+function saveCustomOrder(move: { ids: string[]; trace: TraceSummary; groupId: string | null }) {
+  const { ids, trace, groupId } = move;
+  listError("");
+  const groupChanged = trace.groupId !== groupId;
+  trace.groupId = groupId;
+  ids.forEach((id, index) => {
+    const t = summaries.find((s) => s.id === id);
+    if (t) t.position = index;
+  });
+  renderList();
+  orderSaves = orderSaves.then(async () => {
+    try {
+      if (groupChanged) await api.setGroup(trace.id, groupId);
+      await api.reorder(ids);
+    } catch (err) {
+      if (!edit) showList(`Could not save the order: ${(err as Error).message}`);
+    }
+  });
 }
 
 // ---------- Edit view ----------

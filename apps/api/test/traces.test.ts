@@ -388,4 +388,83 @@ describe("traces API", () => {
       }
     });
   });
+
+  describe("PUT /api/traces/order", () => {
+    const create = async (name: string) => {
+      const res = await app.inject({ method: "POST", url: "/api/traces", payload: { name, paths: OPEN } });
+      return res.json() as { id: string; position: number; updatedAt: string };
+    };
+    const reorder = (ids: string[]) =>
+      app.inject({ method: "PUT", url: "/api/traces/order", payload: { ids } });
+    const idsByPosition = async () => {
+      const list: { id: string; position: number }[] = (
+        await app.inject({ method: "GET", url: "/api/traces" })
+      ).json();
+      return list.sort((a, b) => a.position - b.position).map((t) => t.id);
+    };
+
+    it("puts a new trace above every existing trace", async () => {
+      const first = await create("First");
+      const second = await create("Second");
+
+      expect(await idsByPosition()).toEqual([second.id, first.id]);
+    });
+
+    it("stores the given order as positions 0 to n-1", async () => {
+      const a = await create("A");
+      const b = await create("B");
+      const c = await create("C");
+
+      const res = await reorder([b.id, c.id, a.id]);
+
+      expect(res.statusCode).toBe(204);
+      const list: { id: string; position: number }[] = (
+        await app.inject({ method: "GET", url: "/api/traces" })
+      ).json();
+      expect(Object.fromEntries(list.map((t) => [t.id, t.position]))).toEqual({
+        [b.id]: 0,
+        [c.id]: 1,
+        [a.id]: 2,
+      });
+    });
+
+    it("puts a trace made after a reorder at the top", async () => {
+      const a = await create("A");
+      const b = await create("B");
+      await reorder([a.id, b.id]);
+
+      const c = await create("C");
+
+      expect(await idsByPosition()).toEqual([c.id, a.id, b.id]);
+    });
+
+    it("keeps updatedAt", async () => {
+      const a = await create("A");
+      const b = await create("B");
+
+      await reorder([a.id, b.id]);
+
+      const read = (await app.inject({ method: "GET", url: `/api/traces/${a.id}` })).json();
+      expect(read.updatedAt).toBe(a.updatedAt);
+    });
+
+    it("ignores ids that match no trace", async () => {
+      const a = await create("A");
+      const b = await create("B");
+
+      const res = await reorder(["00000000-0000-4000-8000-000000000000", a.id, b.id]);
+
+      expect(res.statusCode).toBe(204);
+      expect(await idsByPosition()).toEqual([a.id, b.id]);
+    });
+
+    it("rejects bad bodies with 400", async () => {
+      const id = "00000000-0000-4000-8000-000000000000";
+      const bad: unknown[] = [{}, { ids: [] }, { ids: "x" }, { ids: ["not-a-uuid"] }, { ids: [id, id] }];
+      for (const payload of bad) {
+        const res = await app.inject({ method: "PUT", url: "/api/traces/order", payload: payload as object });
+        expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+      }
+    });
+  });
 });
