@@ -265,3 +265,20 @@ button.link {
 #toast:empty {
   display: none;
 }
+
+.overlay-toggle {
+  font-weight: 600;
+  font-size: 13px;
+}
+.overlay-toggle[aria-pressed="false"] {
+  opacity: 0.45;
+}
+.maplibregl-ctrl-group button.overlay-toggle {
+  color: #111827;
+  background: #fff;
+  border: 0;
+  border-radius: 4px;
+  padding: 0;
+  width: 29px;
+  height: 29px;
+}
