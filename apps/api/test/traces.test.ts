@@ -281,4 +281,111 @@ describe("traces API", () => {
     });
     expect(res.statusCode).toBe(404);
   });
+
+  describe("POST /api/traces/summary", () => {
+    const square = (west: number, south: number, size: number): Path[] => [
+      [
+        [west, south],
+        [west + size, south],
+        [west + size, south + size],
+        [west, south + size],
+        [west, south],
+      ],
+    ];
+    const make = async (name: string, paths: Path[]) =>
+      (await app.inject({ method: "POST", url: "/api/traces", payload: { name, paths } })).json() as {
+        id: string;
+        distanceM: number;
+        areaAcres: number | null;
+      };
+    const summarize = (ids: string[]) =>
+      app.inject({ method: "POST", url: "/api/traces/summary", payload: { ids } });
+    const near = (actual: number, expected: number) =>
+      expect(Math.abs(actual - expected) / expected).toBeLessThan(1e-4);
+
+    it("gives covered = sum for two rings that do not touch", async () => {
+      const a = await make("a", square(-93.1, 44.9, 0.01));
+      const b = await make("b", square(-93.05, 44.9, 0.02));
+      const res = await summarize([a.id, b.id]);
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.count).toBe(2);
+      near(body.distanceM, a.distanceM + b.distanceM);
+      near(body.summedAcres, (a.areaAcres as number) + (b.areaAcres as number));
+      near(body.coveredAcres, (a.areaAcres as number) + (b.areaAcres as number));
+    });
+
+    it("counts a ring inside another ring once", async () => {
+      const outer = await make("outer", square(-93.1, 44.9, 0.02));
+      const inner = await make("inner", square(-93.095, 44.905, 0.005));
+      const body = (await summarize([outer.id, inner.id])).json();
+      near(body.coveredAcres, outer.areaAcres as number);
+      near(body.summedAcres, (outer.areaAcres as number) + (inner.areaAcres as number));
+      expect(body.summedAcres - body.coveredAcres).toBeGreaterThan(0.01);
+      near(body.distanceM, outer.distanceM + inner.distanceM);
+    });
+
+    it("counts only the overlap once for two rings that partly overlap", async () => {
+      // Two 0.01° squares that share the east half of the first and the west half of the second.
+      const a = await make("a", square(-93.1, 44.9, 0.01));
+      const b = await make("b", square(-93.095, 44.9, 0.01));
+      const body = (await summarize([a.id, b.id])).json();
+      // The union is a 0.015° wide rectangle, which is 1.5 times one square.
+      near(body.coveredAcres, (a.areaAcres as number) * 1.5);
+    });
+
+    it("adds the distance of an open trace but no area", async () => {
+      const ring = await make("ring", square(-93.1, 44.9, 0.01));
+      const open = await make("open", OPEN);
+      const both = (await summarize([ring.id, open.id])).json();
+      expect(both.count).toBe(2);
+      near(both.distanceM, ring.distanceM + open.distanceM);
+      near(both.coveredAcres, ring.areaAcres as number);
+      near(both.summedAcres, ring.areaAcres as number);
+
+      const only = (await summarize([open.id])).json();
+      expect(only).toEqual({
+        count: 1,
+        distanceM: open.distanceM,
+        summedAcres: null,
+        coveredAcres: null,
+      });
+    });
+
+    it("ignores ids that match no trace", async () => {
+      const a = await make("a", square(-93.1, 44.9, 0.01));
+      const body = (await summarize([a.id, "00000000-0000-4000-8000-000000000000"])).json();
+      expect(body.count).toBe(1);
+      near(body.coveredAcres, a.areaAcres as number);
+
+      const none = (await summarize(["00000000-0000-4000-8000-000000000000"])).json();
+      expect(none).toEqual({ count: 0, distanceM: 0, summedAcres: null, coveredAcres: null });
+    });
+
+    it("rejects bad bodies with 400", async () => {
+      const id = "00000000-0000-4000-8000-000000000000";
+      const bad: unknown[] = [
+        {},
+        { ids: [] },
+        { ids: "x" },
+        { ids: ["not-a-uuid"] },
+        { ids: [1] },
+        { ids: [id, id] },
+        {
+          ids: Array.from(
+            { length: 1001 },
+            (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+          ),
+        },
+      ];
+      for (const payload of bad) {
+        const res = await app.inject({
+          method: "POST",
+          url: "/api/traces/summary",
+          payload: payload as object,
+        });
+        expect(res.statusCode, JSON.stringify(payload).slice(0, 80)).toBe(400);
+      }
+    });
+  });
 });

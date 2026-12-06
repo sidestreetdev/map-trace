@@ -45,6 +45,21 @@ const idParams = {
   properties: { id: { type: "string", format: "uuid" } },
 } as const;
 
+const summaryBody = {
+  type: "object",
+  required: ["ids"],
+  additionalProperties: false,
+  properties: {
+    ids: {
+      type: "array",
+      minItems: 1,
+      maxItems: 1000,
+      uniqueItems: true,
+      items: { type: "string", format: "uuid" },
+    },
+  },
+} as const;
+
 interface TraceBody {
   name: string;
   color?: string;
@@ -156,6 +171,37 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
       );
       if (!rows[0]) return reply.code(404).send({ message: "Trace not found" });
       return toDto(rows[0]);
+    },
+  );
+
+  // Ids that match no trace are ignored, so a trace deleted in another tab does not break the totals.
+  // The union runs in the plane on lon/lat, then the area is measured on the ellipsoid. At field scale the
+  // difference to a true geodesic union is far below the 0.01 ac the UI cares about.
+  app.post<{ Body: { ids: string[] } }>(
+    "/api/traces/summary",
+    { schema: { body: summaryBody } },
+    async (req) => {
+      const { rows } = await pool.query<{
+        count: number;
+        distance_m: number;
+        summed_acres: number | null;
+        covered_acres: number | null;
+      }>(
+        `SELECT count(*)::int AS count,
+                COALESCE(sum(distance_m), 0) AS distance_m,
+                sum(area_acres) AS summed_acres,
+                ST_Area(ST_Union(CASE WHEN is_closed THEN ST_MakePolygon(ST_GeometryN(geom, 1)) END)::geography, true)
+                  / 4046.8564224 AS covered_acres
+         FROM traces WHERE id = ANY($1::uuid[])`,
+        [req.body.ids],
+      );
+      const r = rows[0] as NonNullable<(typeof rows)[number]>;
+      return {
+        count: r.count,
+        distanceM: r.distance_m,
+        summedAcres: r.summed_acres,
+        coveredAcres: r.covered_acres,
+      };
     },
   );
 

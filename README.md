@@ -52,6 +52,19 @@ Each row in the trace list has a checkbox and a color dot.
 3. To change the color of a trace, click its color dot and pick a color. The app saves the color when the picker
    closes.
 
+When at least one trace is selected, a line under the list header shows the totals of the selection, for example
+`3 selected · 1.25 mi · 41.8 ac`. The line has the number of selected traces, the sum of their distances, and the
+covered area in acres. The line hides when nothing is selected.
+
+Traces can overlap. For example, a "Farm" trace can enclose several field traces. The covered area is the area of the
+union of the closed rings, so an overlap counts once. If the plain sum of the areas differs from the covered area by
+more than 0.01 ac, the line also shows the sum, for example `41.8 ac (58.3 ac summed)`. Open traces add to the
+distance but not to the area. If no selected trace is closed, the line shows no acres.
+
+The API computes the covered area with PostGIS. `POST /api/traces/summary` takes `{ "ids": [...] }` (1 to 1000
+different UUIDs) and returns `count`, `distanceM`, `summedAcres`, and `coveredAcres`. Ids that match no trace are
+ignored. The line updates when you change the selection and when the list loads again after a save or a delete.
+
 The app keeps the selection in `localStorage` (key `map-trace.selection`). Thus the selection stays when you open a
 trace in the editor, when you go back, and when you reload the page. Each browser has its own selection.
 

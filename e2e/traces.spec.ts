@@ -9,8 +9,9 @@ import { expect, type Page, test } from "@playwright/test";
 // ranges below come from that number, with room for Mercator scale change
 // across the shape and for geodesic vs. flat math.
 
-// Every trace a test makes starts with this, so cleanup removes only test data.
-const PREFIX = "[e2e]";
+// Every trace a test makes starts with this, so cleanup removes only test data. Each spec file has its own prefix:
+// files run in parallel, and a shared prefix lets one file delete the traces of another while its test runs.
+const PREFIX = "[e2e-traces]";
 
 test.afterAll(async ({ request }) => {
   const traces: { id: string; name: string }[] = await (await request.get("/api/traces")).json();

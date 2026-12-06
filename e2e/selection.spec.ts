@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 // Tiles stay blocked, as in traces.spec.ts. The test reads the features that MapLibre drew in the selection line
 // layer, not pixels, so it does not depend on imagery.
-const PREFIX = "[e2e]";
+const PREFIX = "[e2e-selection]";
 
 interface Drawn {
   id: string;
@@ -119,4 +119,73 @@ test("select two traces, change a color, and unselect one", async ({ page, reque
 
   await row(page, a.id).getByTestId("trace-select").uncheck();
   await expect.poll(() => drawn(page)).toEqual([{ id: b.id, color: b.color }]);
+});
+
+test("the totals line follows the selection", async ({ page, request }) => {
+  const stamp = Date.now();
+  const make = async (name: string, paths: number[][][]) => {
+    const res = await request.post("/api/traces", { data: { name: `${PREFIX} ${name} ${stamp}`, paths } });
+    expect(res.status()).toBe(201);
+    return (await res.json()) as { id: string };
+  };
+  // The big ring holds the small one, so the covered area is the area of the big ring.
+  const big = await make("Farm", [
+    [
+      [-93.7, 42.0],
+      [-93.69, 42.0],
+      [-93.69, 42.01],
+      [-93.7, 42.01],
+      [-93.7, 42.0],
+    ],
+  ]);
+  const small = await make("Field", [
+    [
+      [-93.696, 42.003],
+      [-93.694, 42.003],
+      [-93.694, 42.005],
+      [-93.696, 42.005],
+      [-93.696, 42.003],
+    ],
+  ]);
+  const fence = await make("Fence", [
+    [
+      [-93.68, 42.0],
+      [-93.679, 42.0],
+    ],
+  ]);
+
+  await page.goto("/");
+  const totals = page.getByTestId("selection-totals");
+  await expect(row(page, big.id)).toBeVisible();
+  await expect(totals).toBeHidden();
+
+  await row(page, big.id).getByTestId("trace-select").check();
+  await expect(totals).toHaveText(/^1 selected · [\d.,]+ mi · [\d.,]+ ac$/);
+
+  await row(page, small.id).getByTestId("trace-select").check();
+  await expect(totals).toHaveText(/^2 selected · [\d.,]+ mi · [\d.,]+ ac \([\d.,]+ ac summed\)$/);
+
+  // An open trace adds to the count and the distance but not to the acres.
+  const before = await totals.textContent();
+  await row(page, fence.id).getByTestId("trace-select").check();
+  await expect(totals).toHaveText(/^3 selected /);
+  expect((await totals.textContent())?.replace(/^3 selected · [\d.,]+ (mi|ft)/, "")).toBe(
+    before?.replace(/^2 selected · [\d.,]+ (mi|ft)/, ""),
+  );
+
+  await page.reload();
+  await expect(totals).toHaveText(/^3 selected /);
+
+  await row(page, big.id).getByTestId("trace-select").uncheck();
+  await row(page, small.id).getByTestId("trace-select").uncheck();
+  await row(page, fence.id).getByTestId("trace-select").uncheck();
+  await expect(totals).toBeHidden();
+
+  // A deleted trace leaves the totals when the list loads again.
+  await row(page, small.id).getByTestId("trace-select").check();
+  await expect(totals).toHaveText(/^1 selected /);
+  await request.delete(`/api/traces/${small.id}`);
+  await page.reload();
+  await expect(row(page, big.id)).toBeVisible();
+  await expect(totals).toBeHidden();
 });
