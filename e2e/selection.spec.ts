@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 // Tiles stay blocked, as in traces.spec.ts. The test reads the features that MapLibre drew in the selection line
 // layer, not pixels, so it does not depend on imagery.
-const PREFIX = "[e2e]";
+const PREFIX = "[e2e-selection]";
 
 interface Drawn {
   id: string;
