@@ -80,6 +80,34 @@ borders in white. Traces that existed before colors got palette colors in the or
 The editor draws the open trace in its color. A new trace is yellow until the first save gives it a color. Other
 selected traces stay on the map while you edit, so you can draw next to them.
 
+## Group traces
+
+A group is a folder in the trace list. A trace is in one group or in no group. Groups have no nested groups.
+
+1. To make a group, click "New group". Type a name and press Enter.
+2. To add a trace to a group, use the `⋯` menu on the trace row and pick "Move to" and the group name. You can also
+   drag the trace row onto the group.
+3. To take a trace out of a group, pick "Remove from group" in the same menu. You can also drag the trace row onto
+   the "Ungrouped" heading or the ungrouped list below it.
+4. To move a trace to a different group, pick the other group in the menu, or drag it onto the other group.
+5. To rename or delete a group, use the `⋯` menu on the group row. When you delete a group, its traces stay. They
+   move to the ungrouped list.
+
+Click the arrow on a group row to expand or collapse the group. The browser keeps the open groups in `localStorage`
+(key `map-trace.groups-open`). A new group starts open.
+
+Each group row has a checkbox. Select it to select every trace in the group. Clear it to deselect every trace in the
+group. To show only some traces of a group, expand the group and clear the checkboxes of the traces that you do not
+want. If only some traces in a group are selected, the group checkbox shows a dash (the indeterminate state). A click
+on a box in this state selects every trace in the group. The group checkbox is off for an empty group.
+
+A group has no selection of its own. The selection is a set of traces, so "Select all", "Deselect all", the totals,
+and the map work the same as without groups.
+
+Groups show in name order, and case does not matter. Traces show in the list order in each group and in the ungrouped
+list.
+The database stores the groups and the group of each trace. Thus all browsers show the same groups.
+
 ## Boundaries and place names
 
 The map draws country and state or province borders, place names (countries, states, cities, towns), and roads with
@@ -141,13 +169,21 @@ The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/po
 | `GET /api/traces/:id`    | One trace with its `paths`                                         |
 | `POST /api/traces`       | Create from `{ "name": "...", "paths": [[[lng, lat], ...], ...] }` |
 | `PUT /api/traces/:id`    | Replace the name and paths                                         |
-| `PATCH /api/traces/:id`  | Change only the color, from `{ "color": "#rrggbb" }`               |
+| `PATCH /api/traces/:id`  | Change only `color` or `groupId`, or both, without the points      |
 | `DELETE /api/traces/:id` | Delete                                                             |
+| `GET /api/groups`        | List of groups in name order                                       |
+| `POST /api/groups`       | Create from `{ "name": "..." }`                                    |
+| `PATCH /api/groups/:id`  | Rename, from `{ "name": "..." }`                                   |
+| `DELETE /api/groups/:id` | Delete the group. Its traces stay, with no group                   |
 | `GET /api/health`        | Health check                                                       |
 
 Every trace has a `color` in the form `#rrggbb`. The API stores it in lowercase and rejects other forms with HTTP
 400. `POST` and `PUT` take an optional `color`. If `POST` has no color, the API picks one. If `PUT` has no color, the
 color does not change. `PATCH` does not change `updatedAt`, so a color change does not move the trace in the list.
+
+Every trace has a `groupId`. If the trace is in no group, `groupId` is `null`. `PATCH` with `{ "groupId": null }`
+takes the trace out of its group. `PATCH` with the id of a group that does not exist gives HTTP 404. A group name has 1 to
+200 characters.
 
 ### Configuration
 
