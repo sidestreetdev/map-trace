@@ -9,7 +9,7 @@
   "scripts": {
     "lint": "biome check . && tsc -b",
     "fmt": "biome check --write .",
-    "test": "vitest run --project geo",
+    "test": "vitest run --project unit",
     "test:api": "vitest run --project api",
     "e2e": "playwright test"
   },

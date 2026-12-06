@@ -1,0 +1,19 @@
+{
+  "name": "@map-trace/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@map-trace/geo": "*",
+    "maplibre-gl": "^6.21.0"
+  },
+  "devDependencies": {
+    "@types/geojson": "^7946.0.16",
+    "vite": "^8.4.1"
+  }
+}

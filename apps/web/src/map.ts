@@ -1,0 +1,281 @@
+import type { LngLat, Path } from "@map-trace/geo";
+import {
+  type GeoJSONSource,
+  Map as MapLibreMap,
+  Marker,
+  NavigationControl,
+  ScaleControl,
+  setWorkerUrl,
+} from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
+import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
+
+// MapLibre looks for its worker next to its own module file. After bundling,
+// that file is gone, so give it the URL Vite emits for the worker.
+setWorkerUrl(workerUrl);
+
+import type { FeatureCollection } from "geojson";
+
+// Esri World Imagery needs no API key. Esri's terms require this attribution.
+const SATELLITE_STYLE = {
+  version: 8 as const,
+  sources: {
+    satellite: {
+      type: "raster" as const,
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution:
+        'Imagery &copy; <a href="https://www.esri.com/">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community',
+    },
+  },
+  layers: [{ id: "satellite", type: "raster" as const, source: "satellite" }],
+};
+
+export const DEFAULT_VIEW = { center: [-93.625, 42.03] as LngLat, zoom: 16 };
+
+export type FillState = "none" | "closed" | "invalid";
+
+export interface VertexInfo {
+  path: number;
+  index: number;
+  closable: boolean;
+  selected: boolean;
+}
+
+export interface MapHandlers {
+  onMapClick(p: LngLat, px: { x: number; y: number }): void;
+  onVertexClick(path: number, index: number): void;
+  onVertexDelete(path: number, index: number): void;
+  onVertexDragStart(): void;
+  onVertexDrag(path: number, index: number, p: LngLat): void;
+  onVertexDragEnd(): void;
+  onMidpointClick(path: number, segment: number, p: LngLat): void;
+}
+
+const emptyFc = (): FeatureCollection => ({ type: "FeatureCollection", features: [] });
+
+export class TraceMap {
+  readonly map: MapLibreMap;
+  readonly ready: Promise<void>;
+  private markers: Marker[] = [];
+  private preview: LngLat | null = null;
+  private lastPaths: Path[] = [];
+  private lastActive: number | null = null;
+  private draggedAt = 0;
+
+  constructor(
+    container: HTMLElement,
+    private handlers: MapHandlers,
+  ) {
+    this.map = new MapLibreMap({
+      container,
+      style: SATELLITE_STYLE,
+      center: DEFAULT_VIEW.center,
+      zoom: DEFAULT_VIEW.zoom,
+      maxZoom: 21,
+      doubleClickZoom: false,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+    });
+    this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
+    this.map.addControl(new ScaleControl({ unit: "imperial" }), "bottom-right");
+
+    this.ready = new Promise((resolve) => {
+      this.map.on("load", () => {
+        this.addLayers();
+        resolve();
+      });
+    });
+
+    this.map.on("click", (e) => {
+      // Clicks on point and + handles bubble up to the map; those handles act on their own.
+      if (e.originalEvent.target !== this.map.getCanvas()) return;
+      handlers.onMapClick([e.lngLat.lng, e.lngLat.lat], e.point);
+    });
+    this.map.on("mousemove", (e) => {
+      if (this.lastActive === null) return;
+      this.preview = [e.lngLat.lng, e.lngLat.lat];
+      this.drawPreview();
+    });
+    this.map.getCanvas().addEventListener("mouseleave", () => {
+      this.preview = null;
+      this.drawPreview();
+    });
+  }
+
+  private addLayers() {
+    const m = this.map;
+    m.addSource("fill", { type: "geojson", data: emptyFc() });
+    m.addSource("lines", { type: "geojson", data: emptyFc() });
+    m.addSource("preview", { type: "geojson", data: emptyFc() });
+    m.addLayer({
+      id: "fill",
+      type: "fill",
+      source: "fill",
+      paint: {
+        "fill-color": ["match", ["get", "state"], "invalid", "#ef4444", "#facc15"],
+        "fill-opacity": 0.25,
+      },
+    });
+    m.addLayer({
+      id: "lines-casing",
+      type: "line",
+      source: "lines",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#111827", "line-width": 5, "line-opacity": 0.6 },
+    });
+    m.addLayer({
+      id: "lines",
+      type: "line",
+      source: "lines",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: { "line-color": "#facc15", "line-width": 3 },
+    });
+    m.addLayer({
+      id: "preview",
+      type: "line",
+      source: "preview",
+      paint: { "line-color": "#facc15", "line-width": 2, "line-dasharray": [2, 2] },
+    });
+    this.drawShapes(this.lastPaths, "none");
+  }
+
+  /** Redraws lines and fill only. Cheap enough to call on every drag frame. */
+  drawShapes(paths: Path[], fill: FillState) {
+    this.lastPaths = paths;
+    const lines = this.map.getSource<GeoJSONSource>("lines");
+    if (!lines) return;
+    lines.setData({
+      type: "FeatureCollection",
+      features: paths
+        .filter((p) => p.length >= 2)
+        .map((p) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: p } })),
+    });
+    const ring = paths[0];
+    this.map.getSource<GeoJSONSource>("fill")?.setData(
+      fill === "none" || !ring
+        ? emptyFc()
+        : {
+            type: "FeatureCollection",
+            features: [
+              {
+                type: "Feature",
+                properties: { state: fill },
+                geometry: { type: "Polygon", coordinates: [ring] },
+              },
+            ],
+          },
+    );
+    this.drawPreview();
+  }
+
+  private drawPreview() {
+    const src = this.map.getSource<GeoJSONSource>("preview");
+    if (!src) return;
+    const path = this.lastActive === null ? undefined : this.lastPaths[this.lastActive];
+    const last = path?.[path.length - 1];
+    src.setData(
+      this.preview && last
+        ? {
+            type: "Feature",
+            properties: {},
+            geometry: { type: "LineString", coordinates: [last, this.preview] },
+          }
+        : emptyFc(),
+    );
+  }
+
+  /** Rebuilds the point and + handles. Not called during a drag, so the dragged handle survives. */
+  drawHandles(paths: Path[], active: number | null, vertices: VertexInfo[], editable: boolean) {
+    this.lastActive = active;
+    if (active === null) this.preview = null;
+    for (const m of this.markers) m.remove();
+    this.markers = [];
+    if (!editable) return;
+
+    for (const v of vertices) {
+      const p = paths[v.path]?.[v.index];
+      if (!p) continue;
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = `vertex${v.closable ? " closable" : ""}${v.selected ? " selected" : ""}`;
+      el.dataset.testid = "vertex";
+      el.dataset.path = String(v.path);
+      el.dataset.index = String(v.index);
+      el.title = v.closable ? "Click to close the ring" : "Drag to move. Right-click to delete.";
+      el.setAttribute("aria-label", el.title);
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        // A drag ends with a click on the same element; do not treat it as a click.
+        if (Date.now() - this.draggedAt < 300) return;
+        this.handlers.onVertexClick(v.path, v.index);
+      });
+      el.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.handlers.onVertexDelete(v.path, v.index);
+      });
+      const marker = new Marker({ element: el, draggable: true }).setLngLat(p).addTo(this.map);
+      marker.on("dragstart", () => this.handlers.onVertexDragStart());
+      marker.on("drag", () => {
+        const ll = marker.getLngLat();
+        this.handlers.onVertexDrag(v.path, v.index, [ll.lng, ll.lat]);
+      });
+      marker.on("dragend", () => {
+        this.draggedAt = Date.now();
+        this.handlers.onVertexDragEnd();
+      });
+      this.markers.push(marker);
+    }
+
+    paths.forEach((path, pi) => {
+      for (let si = 0; si < path.length - 1; si++) {
+        const a = path[si] as LngLat;
+        const b = path[si + 1] as LngLat;
+        // The midpoint in screen space, so the + sits on the drawn line.
+        const pa = this.map.project(a);
+        const pb = this.map.project(b);
+        if (Math.hypot(pa.x - pb.x, pa.y - pb.y) < 30) continue;
+        const ll = this.map.unproject([(pa.x + pb.x) / 2, (pa.y + pb.y) / 2]);
+        const mid: LngLat = [ll.lng, ll.lat];
+        const el = document.createElement("button");
+        el.type = "button";
+        el.className = "midpoint";
+        el.textContent = "+";
+        el.dataset.testid = "midpoint";
+        el.dataset.path = String(pi);
+        el.dataset.segment = String(si);
+        el.title = "Click to add a point here";
+        el.setAttribute("aria-label", el.title);
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.handlers.onMidpointClick(pi, si, mid);
+        });
+        this.markers.push(new Marker({ element: el }).setLngLat(mid).addTo(this.map));
+      }
+    });
+  }
+
+  fitTo(paths: Path[]) {
+    const pts = paths.flat();
+    if (pts.length === 0) return;
+    const lngs = pts.map((p) => p[0]);
+    const lats = pts.map((p) => p[1]);
+    this.map.fitBounds(
+      [
+        [Math.min(...lngs), Math.min(...lats)],
+        [Math.max(...lngs), Math.max(...lats)],
+      ],
+      { padding: 80, maxZoom: 18, duration: 0 },
+    );
+  }
+
+  pixelDistance(a: LngLat, b: { x: number; y: number }): number {
+    const pa = this.map.project(a);
+    return Math.hypot(pa.x - b.x, pa.y - b.y);
+  }
+}

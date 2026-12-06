@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 COPY packages/geo/package.json packages/geo/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
-RUN npm ci --ignore-scripts=false --workspace @map-trace/api --include-workspace-root
+RUN npm ci --workspace @map-trace/api --include-workspace-root
 COPY tsconfig.base.json ./
 COPY packages/geo packages/geo
 COPY apps/api apps/api

@@ -1,0 +1,36 @@
+import type { Path } from "@map-trace/geo";
+
+export interface TraceSummary {
+  id: string;
+  name: string;
+  isClosed: boolean;
+  distanceM: number;
+  areaAcres: number | null;
+  updatedAt: string;
+}
+
+export interface Trace extends TraceSummary {
+  paths: Path[];
+}
+
+async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? {} : { "content-type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => ({}) as { message?: string });
+    throw new Error(detail.message ?? `${method} ${url} failed: ${res.status}`);
+  }
+  return (res.status === 204 ? undefined : await res.json()) as T;
+}
+
+export const api = {
+  list: () => call<TraceSummary[]>("GET", "/api/traces"),
+  get: (id: string) => call<Trace>("GET", `/api/traces/${id}`),
+  create: (name: string, paths: Path[]) => call<Trace>("POST", "/api/traces", { name, paths }),
+  update: (id: string, name: string, paths: Path[]) =>
+    call<Trace>("PUT", `/api/traces/${id}`, { name, paths }),
+  remove: (id: string) => call<void>("DELETE", `/api/traces/${id}`),
+};

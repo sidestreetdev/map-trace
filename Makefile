@@ -34,7 +34,7 @@ build: ## Build the container images
 	$(COMPOSE) build
 
 test: ## Run unit tests (geo math, closed-ring rule, formatting)
-	npx vitest run --project geo
+	npx vitest run --project unit
 
 test-api: up ## Run API integration tests against PostGIS from compose
 	$(COMPOSE) exec -T db psql -U maptrace -d maptrace -tAc \
