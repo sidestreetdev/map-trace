@@ -1,4 +1,17 @@
-import type { Path } from "@map-trace/geo";
+import type { LngLat, Path } from "@map-trace/geo";
+
+export interface SectionSummary {
+  id: string;
+  name: string;
+  areaAcres: number;
+  perimeterM: number;
+}
+
+export interface Section extends SectionSummary {
+  /** A point inside the section. The section name shows here on the map. */
+  anchor: LngLat;
+  ring: Path;
+}
 
 export interface TraceSummary {
   id: string;
@@ -13,10 +26,28 @@ export interface TraceSummary {
   position: number;
   createdAt: string;
   updatedAt: string;
+  /** Empty when the trace has no dividers. */
+  sections: SectionSummary[];
 }
 
 export interface Trace extends TraceSummary {
   paths: Path[];
+  dividers: Path[];
+  sections: Section[];
+}
+
+export interface SectionInput {
+  /** Missing for a section that the editor made since the last save. */
+  id?: string;
+  name: string;
+  anchor: LngLat;
+}
+
+export interface TraceInput {
+  name: string;
+  paths: Path[];
+  dividers: Path[];
+  sections: SectionInput[];
 }
 
 export interface TraceGroup {
@@ -32,6 +63,8 @@ export interface SelectionSummary {
   summedAcres: number | null;
   /** Area of the union of the closed rings, so an overlap counts once. Null when none is closed. */
   coveredAcres: number | null;
+  /** Length of the union of the selected lines, so a shared fence counts once. */
+  coveredDistanceM: number;
 }
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -50,9 +83,8 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 export const api = {
   list: () => call<TraceSummary[]>("GET", "/api/traces"),
   get: (id: string) => call<Trace>("GET", `/api/traces/${id}`),
-  create: (name: string, paths: Path[]) => call<Trace>("POST", "/api/traces", { name, paths }),
-  update: (id: string, name: string, paths: Path[]) =>
-    call<Trace>("PUT", `/api/traces/${id}`, { name, paths }),
+  create: (trace: TraceInput) => call<Trace>("POST", "/api/traces", trace),
+  update: (id: string, trace: TraceInput) => call<Trace>("PUT", `/api/traces/${id}`, trace),
   setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
   summarize: (ids: string[]) => call<SelectionSummary>("POST", "/api/traces/summary", { ids }),
   reorder: (ids: string[]) => call<void>("PUT", "/api/traces/order", { ids }),

@@ -1,7 +1,9 @@
 # map-trace
 
 map-trace is a web app to trace lines on a satellite map. A trace is a set of line segments. The app stores the total
-distance of every trace. If the segments of a trace form one closed ring, the app also stores the area in acres.
+distance of every trace. If the segments of a trace form one closed ring, the app also stores the area in acres. You
+can divide a closed ring into sections with divider lines, for example a property into fields. A shared fence then
+counts once.
 
 ## Run it
 
@@ -56,18 +58,24 @@ To show every trace, click "Select all". The map then moves to show them all. To
 all". The map does not move. If every trace is selected, or the list is empty, "Select all" is off. If no trace is
 selected, "Deselect all" is off.
 
-When at least one trace is selected, a line under the list header shows the totals of the selection, for example
-`3 selected · 1.25 mi · 41.8 ac`. The line has the number of selected traces, the sum of their distances, and the
-covered area in acres. The line hides when nothing is selected.
+When at least one trace or section is selected, a line under the list header shows the totals of the selection, for
+example `3 selected · 1.25 mi · 41.8 ac`. The line has the number of selected traces and sections, the covered fence
+length, and the covered area in acres. The line hides when nothing is selected.
+
+The covered fence length is the length of the union of the selected lines. Thus a fence that two selected sections
+share counts once. If the plain sum of the distances differs from the covered length by more than 1 ft, the line also
+shows the sum, for example `1.25 mi (1.60 mi summed)`.
 
 Traces can overlap. For example, a "Farm" trace can enclose several field traces. The covered area is the area of the
 union of the closed rings, so an overlap counts once. If the plain sum of the areas differs from the covered area by
-more than 0.01 ac, the line also shows the sum, for example `41.8 ac (58.3 ac summed)`. Open traces add to the
-distance but not to the area. If no selected trace is closed, the line shows no acres.
+more than 0.01 ac, the line also shows the sum, for example `41.8 ac (58.3 ac summed)`. A trace and its sections
+cover the same ground, so the covered area counts it once when you select both. Open traces add to the distance but
+not to the area. If no selected trace is closed, the line shows no acres.
 
-The API computes the covered area with PostGIS. `POST /api/traces/summary` takes `{ "ids": [...] }` (1 to 1000
-different UUIDs) and returns `count`, `distanceM`, `summedAcres`, and `coveredAcres`. Ids that match no trace are
-ignored. The line updates when you change the selection and when the list loads again after a save or a delete.
+The API computes the covered area and the covered fence length with PostGIS. `POST /api/traces/summary` takes
+`{ "ids": [...] }` (1 to 1000 different UUIDs of traces or sections) and returns `count`, `distanceM`, `summedAcres`,
+`coveredAcres`, and `coveredDistanceM`. For a section, `distanceM` adds its perimeter. Ids that match no trace and no
+section are ignored. The line updates when you change the selection and when the list loads again after a save or a delete.
 
 The app keeps the selection in `localStorage` (key `map-trace.selection`). Thus the selection stays when you open a
 trace in the editor, when you go back, and when you reload the page. Each browser has its own selection.
@@ -165,6 +173,69 @@ Two separate paths that touch end to end do not make a ring (rule 1). To get an 
 When you delete a corner of a ring, the ring stays closed if 3 or more corners remain. With fewer corners, it becomes an
 open path.
 
+## Divide a trace into sections
+
+A divider is an open line inside a closed ring. The dividers cut the ring into sections. Sections never overlap, and
+their areas add up to the area of the ring. Two neighbor sections share the divider between them. The trace name is
+the label of the whole shape, and each section has its own name.
+
+1. Open a closed trace in the editor and click "Add divider".
+2. Click on the boundary (the ring) or on another divider to start the divider. A click within 12 px snaps onto the
+   line.
+3. Click inside the ring to bend the divider.
+4. Click on the boundary or on another divider to end the divider. You can also press Enter,
+   but a divider end that touches nothing blocks the save.
+5. Type a name for each section in the "Sections" table, and click "Save".
+
+The panel shows each section live with its area and its perimeter, and the map shows each name at a point inside the
+section. For a divided trace, the panel shows "Total fence" (the ring plus every divider, each counted once) and
+"Total area".
+
+To change a divider, you can do these things:
+
+- Drag a divider point to move it. If you drop a divider end near the boundary or another divider, it snaps onto that
+  line.
+- Click a `+` handle on a divider to add a point.
+- Right-click a divider point to delete it.
+- Click a divider point and click "Delete divider" to delete the whole divider.
+
+When you drag a ring corner, the divider ends on that corner move with it. A divider end shows one square handle on
+the ring. A drag of that handle moves the divider end, not the ring. To move a ring corner that has a divider end on
+it, first move the divider end to a different point.
+
+### Section rules
+
+The editor and the API use these rules. The API rejects dividers that break a rule with HTTP 422.
+
+1. Dividers need a trace that is one closed ring.
+2. A divider has at least 2 points. Two points in a row are not at the same place. The two ends are different points.
+3. Each divider end is exactly a point of the ring or a point of another divider. When the editor snaps an end onto a
+   line between two points, it adds that point to the line too. Thus the divider and the line share one exact
+   coordinate.
+4. All other divider points are inside the ring, not on it. A divider touches the ring only at its ends.
+5. Two lines meet only at a point that both have. A divider that crosses another divider without a shared point is
+   blocked, not split. To make a cross, end one divider on the other, then start a new divider at that point.
+6. Every divider connects to the ring through a chain of dividers. A group of dividers that touch only each other
+   gives the message "Divider must connect to the boundary."
+
+A trace with no dividers has no sections.
+
+### Section names
+
+Each section stores an anchor, which is a point inside the section. After each save, the API computes the sections
+again from the ring and the dividers. Each stored section gets the face that holds its anchor. Thus a section keeps
+its name when you move a divider. The editor moves an anchor away from a divider that comes close to it.
+
+A new section gets the name "Section N", with the lowest free number. If you delete a divider, two sections become
+one. The older section keeps its name, and the API deletes the other one. Before such a save, the editor asks you to
+agree, and it shows the names of the sections that the save deletes.
+
+In the trace list, a trace with sections has an arrow. Click it to show the sections as rows under the trace. The
+browser keeps the open traces in `localStorage` (key `map-trace.sections-open`). Each section row has a checkbox. A
+selected section draws as its own polygon in the color of its trace. The section names show on the map when the trace
+or the section is selected. "Select all" selects traces only. A section stays in its trace, so the group of a section
+is the group of its trace.
+
 ## Design choices
 
 - Map: MapLibre GL JS with Esri World Imagery tiles. The tiles are free and need no API key. The map shows the
@@ -187,16 +258,22 @@ browser calculates them too, but only to show live values while you draw.
 The self-crossing test (rule 4) uses flat math on longitude and latitude. At field scale, a geodesic and a flat line
 differ by much less than one click. The app does not support traces that cross the 180° meridian.
 
+Sections come from the faces of the drawing of the ring and the dividers (a planar subdivision). This model has no
+gaps and no overlaps, and a shared fence is stored once. Separate field polygons need exact snapping, and the app
+then must find overlaps and gaps. The browser computes the faces with a walk around the planar graph in
+`packages/geo`, to show live areas. The API does not use the faces from the browser. It computes them with PostGIS
+`ST_Node` and `ST_Polygonize` and measures them with GeographicLib, the same as the other numbers.
+
 The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/postgis` image has no arm64 build.
 
 ### API
 
 | Method and path          | Result                                                             |
 | ------------------------ | ------------------------------------------------------------------ |
-| `GET /api/traces`        | List of traces without points                                      |
-| `GET /api/traces/:id`    | One trace with its `paths`                                         |
+| `GET /api/traces`        | List of traces with their `sections`, without points               |
+| `GET /api/traces/:id`    | One trace with its `paths`, `dividers`, and `sections`             |
 | `POST /api/traces`       | Create from `{ "name": "...", "paths": [[[lng, lat], ...], ...] }` |
-| `PUT /api/traces/:id`    | Replace the name and paths                                         |
+| `PUT /api/traces/:id`    | Replace the name, paths, and dividers                              |
 | `PATCH /api/traces/:id`  | Change only `color` or `groupId`, or both, without the points      |
 | `PUT /api/traces/order`  | Set the custom order, from `{ "ids": [...] }`                      |
 | `DELETE /api/traces/:id` | Delete                                                             |
@@ -210,6 +287,16 @@ Every trace has a `color` in the form `#rrggbb`. The API stores it in lowercase 
 400. `POST` and `PUT` take an optional `color`. If `POST` has no color, the API picks one. If `PUT` has no color, the
 color does not change. `PATCH` does not change `updatedAt`, so a color change does not move the trace in the Last
 modified order.
+
+`POST` and `PUT` take an optional `dividers` list in the same form as `paths`. If it is missing, the trace has no
+dividers. `distanceM` is the total fence: the paths plus the dividers. They also take an optional `sections` list of
+`{ "id": "...", "name": "...", "anchor": [lng, lat] }`. Leave out `id` for a new section. If the list is there, the
+API deletes the stored sections that it does not name, and it renames and moves the anchors of the others. If the
+list is missing, the stored sections stay. A section id of another trace gives HTTP 422.
+
+In `GET /api/traces`, each trace has `sections`: a list of `{ id, name, areaAcres, perimeterM }` in creation order.
+`GET /api/traces/:id` adds `anchor` and `ring` (the closed ring of the section) to each section. A trace with no
+dividers has `"dividers": []` and `"sections": []`.
 
 Every trace has a `groupId`. If the trace is in no group, `groupId` is `null`. `PATCH` with `{ "groupId": null }`
 takes the trace out of its group. `PATCH` with the id of a group that does not exist gives HTTP 404. A group name has 1 to
@@ -234,7 +321,7 @@ You need Node.js 22 or later on your computer to run the tests. First run `make 
 Playwright browser.
 
 ```sh
-make test      # unit tests: geo math, closed-ring rule, editor, formats, sort
+make test      # unit tests: geo math, closed-ring rule, divider rules, editor, formats, sort
 make test-api  # API tests against PostGIS (starts the stack)
 make e2e       # Playwright tests in Chromium (starts the stack)
 make lint      # Biome and TypeScript checks
@@ -250,7 +337,7 @@ fixed permission state, so they need no real GPS.
 ## Project layout
 
 ```
-packages/geo   geodesic math, closed-ring rule, unit formats (shared)
+packages/geo   geodesic math, closed-ring rule, divider rules, section faces, unit formats (shared)
 apps/api       Fastify API, SQL migrations, integration tests
 apps/web       map UI, editor state, nginx configuration
 db             PostGIS database image

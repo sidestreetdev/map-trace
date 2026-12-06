@@ -20,7 +20,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query("TRUNCATE traces, trace_groups");
+  await pool.query("TRUNCATE traces, trace_groups CASCADE");
 });
 
 afterAll(async () => {
@@ -349,6 +349,7 @@ describe("traces API", () => {
         distanceM: open.distanceM,
         summedAcres: null,
         coveredAcres: null,
+        coveredDistanceM: expect.closeTo(open.distanceM, 3),
       });
     });
 
@@ -359,7 +360,13 @@ describe("traces API", () => {
       near(body.coveredAcres, a.areaAcres as number);
 
       const none = (await summarize(["00000000-0000-4000-8000-000000000000"])).json();
-      expect(none).toEqual({ count: 0, distanceM: 0, summedAcres: null, coveredAcres: null });
+      expect(none).toEqual({
+        count: 0,
+        distanceM: 0,
+        summedAcres: null,
+        coveredAcres: null,
+        coveredDistanceM: 0,
+      });
     });
 
     it("rejects bad bodies with 400", async () => {

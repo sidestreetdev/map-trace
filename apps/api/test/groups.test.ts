@@ -19,7 +19,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pool.query("TRUNCATE traces, trace_groups");
+  await pool.query("TRUNCATE traces, trace_groups CASCADE");
 });
 
 afterAll(async () => {

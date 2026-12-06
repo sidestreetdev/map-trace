@@ -16,7 +16,8 @@ import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 // that file is gone, so give it the URL Vite emits for the worker.
 setWorkerUrl(workerUrl);
 
-import type { FeatureCollection } from "geojson";
+import type { Feature, FeatureCollection } from "geojson";
+import { LineKind, type VertexRef } from "./editor.ts";
 
 const OVERLAY_KEY = "map-trace.overlay";
 // Esri place tiles hold names only to zoom 15 (zoom 16 is blank outside a few big cities). MapLibre stretches zoom 15
@@ -122,26 +123,65 @@ export interface ShownTrace {
   color: string;
   isClosed: boolean;
   paths: Path[];
+  dividers: Path[];
+}
+
+/** A section drawn as its own polygon. */
+export interface ShownSection {
+  id: string;
+  color: string;
+  ring: Path;
+}
+
+export interface MapLabel {
+  text: string;
+  at: LngLat;
+}
+
+/** The editor and the selection each keep their own labels. */
+export enum LabelSet {
+  Edit = "edit",
+  Selection = "selection",
 }
 
 export type FillState = "none" | "closed" | "invalid";
 
 export interface VertexInfo {
-  path: number;
-  index: number;
+  ref: VertexRef;
+  point: LngLat;
   closable: boolean;
   selected: boolean;
 }
 
+export interface SegmentInfo {
+  line: LineKind;
+  path: number;
+  segment: number;
+  a: LngLat;
+  b: LngLat;
+}
+
 export interface MapHandlers {
   onMapClick(p: LngLat, px: { x: number; y: number }): void;
-  onVertexClick(path: number, index: number): void;
-  onVertexDelete(path: number, index: number): void;
+  onVertexClick(ref: VertexRef): void;
+  onVertexDelete(ref: VertexRef): void;
   onVertexDragStart(): void;
-  onVertexDrag(path: number, index: number, p: LngLat): void;
-  onVertexDragEnd(): void;
-  onMidpointClick(path: number, segment: number, p: LngLat): void;
+  onVertexDrag(ref: VertexRef, p: LngLat): void;
+  onVertexDragEnd(ref: VertexRef): void;
+  onMidpointClick(line: LineKind, path: number, segment: number, p: LngLat): void;
 }
+
+const lineFeature = (coordinates: Path, properties: Record<string, string>): Feature => ({
+  type: "Feature",
+  properties,
+  geometry: { type: "LineString", coordinates },
+});
+
+const polygonFeature = (ring: Path, properties: Record<string, string>): Feature => ({
+  type: "Feature",
+  properties,
+  geometry: { type: "Polygon", coordinates: [ring] },
+});
 
 const emptyFc = (): FeatureCollection => ({ type: "FeatureCollection", features: [] });
 
@@ -150,12 +190,15 @@ export class TraceMap {
   readonly ready: Promise<void>;
   readonly locate: GeolocateControl;
   private markers: Marker[] = [];
+  private labels = new Map<LabelSet, Marker[]>();
   private preview: LngLat | null = null;
+  private previewFrom: LngLat | null = null;
   private lastPaths: Path[] = [];
-  private lastActive: number | null = null;
+  private lastDividers: Path[] = [];
   private draggedAt = 0;
   private editColor = UNSAVED_COLOR;
   private lastShown: ShownTrace[] = [];
+  private lastShownSections: ShownSection[] = [];
 
   constructor(
     container: HTMLElement,
@@ -196,7 +239,7 @@ export class TraceMap {
       handlers.onMapClick([e.lngLat.lng, e.lngLat.lat], e.point);
     });
     this.map.on("mousemove", (e) => {
-      if (this.lastActive === null) return;
+      if (this.previewFrom === null) return;
       this.preview = [e.lngLat.lng, e.lngLat.lat];
       this.drawPreview();
     });
@@ -265,8 +308,8 @@ export class TraceMap {
       source: "preview",
       paint: { "line-color": this.editColor, "line-width": 2, "line-dasharray": [2, 2] },
     });
-    this.drawShapes(this.lastPaths, "none");
-    this.drawSelection(this.lastShown);
+    this.drawShapes(this.lastPaths, this.lastDividers, "none");
+    this.drawSelection(this.lastShown, this.lastShownSections);
   }
 
   /** Sets the color of the trace in the editor. */
@@ -278,40 +321,52 @@ export class TraceMap {
     this.map.setPaintProperty("fill", "fill-color", ["match", ["get", "state"], "invalid", "#ef4444", color]);
   }
 
-  /** Draws the selected traces, each in its own color. */
-  drawSelection(traces: ShownTrace[]) {
+  /** Draws the selected traces and sections, each in the color of its trace. */
+  drawSelection(traces: ShownTrace[], sections: ShownSection[]) {
     this.lastShown = traces;
+    this.lastShownSections = sections;
     this.map.getSource<GeoJSONSource>("selection")?.setData({
       type: "FeatureCollection",
-      features: traces.flatMap((t) => [
-        ...(t.isClosed && t.paths[0]
-          ? [
-              {
-                type: "Feature" as const,
-                properties: { id: t.id, color: t.color },
-                geometry: { type: "Polygon" as const, coordinates: [t.paths[0]] },
-              },
-            ]
-          : []),
-        ...t.paths.map((p) => ({
-          type: "Feature" as const,
-          properties: { id: t.id, color: t.color },
-          geometry: { type: "LineString" as const, coordinates: p },
-        })),
-      ]),
+      features: [
+        ...traces.flatMap((t) => {
+          const props = { id: t.id, color: t.color };
+          return [
+            ...(t.isClosed && t.paths[0] ? [polygonFeature(t.paths[0], props)] : []),
+            ...[...t.paths, ...t.dividers].map((p) => lineFeature(p, props)),
+          ];
+        }),
+        ...sections.flatMap((s) => {
+          const props = { id: s.id, color: s.color, kind: "section" };
+          return [polygonFeature(s.ring, props), lineFeature(s.ring, props)];
+        }),
+      ],
     });
   }
 
+  /** Shows names at points on the map. HTML markers need no glyph source, which the raster style does not have. */
+  setLabels(set: LabelSet, labels: MapLabel[]) {
+    for (const m of this.labels.get(set) ?? []) m.remove();
+    this.labels.set(
+      set,
+      labels.map((l) => {
+        const el = document.createElement("div");
+        el.className = "section-label";
+        el.dataset.testid = "section-label";
+        el.textContent = l.text;
+        return new Marker({ element: el }).setLngLat(l.at).addTo(this.map);
+      }),
+    );
+  }
+
   /** Redraws lines and fill only. Cheap enough to call on every drag frame. */
-  drawShapes(paths: Path[], fill: FillState) {
+  drawShapes(paths: Path[], dividers: Path[], fill: FillState) {
     this.lastPaths = paths;
+    this.lastDividers = dividers;
     const lines = this.map.getSource<GeoJSONSource>("lines");
     if (!lines) return;
     lines.setData({
       type: "FeatureCollection",
-      features: paths
-        .filter((p) => p.length >= 2)
-        .map((p) => ({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: p } })),
+      features: [...paths, ...dividers].filter((p) => p.length >= 2).map((p) => lineFeature(p, {})),
     });
     const ring = paths[0];
     this.map.getSource<GeoJSONSource>("fill")?.setData(
@@ -334,8 +389,7 @@ export class TraceMap {
   private drawPreview() {
     const src = this.map.getSource<GeoJSONSource>("preview");
     if (!src) return;
-    const path = this.lastActive === null ? undefined : this.lastPaths[this.lastActive];
-    const last = path?.[path.length - 1];
+    const last = this.previewFrom;
     src.setData(
       this.preview && last
         ? {
@@ -347,75 +401,81 @@ export class TraceMap {
     );
   }
 
-  /** Rebuilds the point and + handles. Not called during a drag, so the dragged handle survives. */
-  drawHandles(paths: Path[], active: number | null, vertices: VertexInfo[], editable: boolean) {
-    this.lastActive = active;
-    if (active === null) this.preview = null;
+  /**
+   * Rebuilds the point and + handles. Not called during a drag, so the dragged handle survives. `previewFrom` is the
+   * last point of the line in progress: a dashed line follows the mouse from there.
+   */
+  drawHandles(
+    vertices: VertexInfo[],
+    segments: SegmentInfo[],
+    previewFrom: LngLat | null,
+    editable: boolean,
+  ) {
+    this.previewFrom = previewFrom;
+    if (previewFrom === null) this.preview = null;
     for (const m of this.markers) m.remove();
     this.markers = [];
     if (!editable) return;
 
     for (const v of vertices) {
-      const p = paths[v.path]?.[v.index];
-      if (!p) continue;
+      const p = v.point;
+      const divider = v.ref.line === LineKind.Divider;
       const el = document.createElement("button");
       el.type = "button";
-      el.className = `vertex${v.closable ? " closable" : ""}${v.selected ? " selected" : ""}`;
+      el.className = `vertex${divider ? " divider" : ""}${v.closable ? " closable" : ""}${v.selected ? " selected" : ""}`;
       el.dataset.testid = "vertex";
-      el.dataset.path = String(v.path);
-      el.dataset.index = String(v.index);
+      el.dataset.line = v.ref.line;
+      el.dataset.path = String(v.ref.path);
+      el.dataset.index = String(v.ref.index);
       el.title = v.closable ? "Click to close the ring" : "Drag to move. Right-click to delete.";
       el.setAttribute("aria-label", el.title);
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         // A drag ends with a click on the same element; do not treat it as a click.
         if (Date.now() - this.draggedAt < 300) return;
-        this.handlers.onVertexClick(v.path, v.index);
+        this.handlers.onVertexClick(v.ref);
       });
       el.addEventListener("contextmenu", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        this.handlers.onVertexDelete(v.path, v.index);
+        this.handlers.onVertexDelete(v.ref);
       });
       const marker = new Marker({ element: el, draggable: true }).setLngLat(p).addTo(this.map);
       marker.on("dragstart", () => this.handlers.onVertexDragStart());
       marker.on("drag", () => {
         const ll = marker.getLngLat();
-        this.handlers.onVertexDrag(v.path, v.index, [ll.lng, ll.lat]);
+        this.handlers.onVertexDrag(v.ref, [ll.lng, ll.lat]);
       });
       marker.on("dragend", () => {
         this.draggedAt = Date.now();
-        this.handlers.onVertexDragEnd();
+        this.handlers.onVertexDragEnd(v.ref);
       });
       this.markers.push(marker);
     }
 
-    paths.forEach((path, pi) => {
-      for (let si = 0; si < path.length - 1; si++) {
-        const a = path[si] as LngLat;
-        const b = path[si + 1] as LngLat;
-        // The midpoint in screen space, so the + sits on the drawn line.
-        const pa = this.map.project(a);
-        const pb = this.map.project(b);
-        if (Math.hypot(pa.x - pb.x, pa.y - pb.y) < 30) continue;
-        const ll = this.map.unproject([(pa.x + pb.x) / 2, (pa.y + pb.y) / 2]);
-        const mid: LngLat = [ll.lng, ll.lat];
-        const el = document.createElement("button");
-        el.type = "button";
-        el.className = "midpoint";
-        el.textContent = "+";
-        el.dataset.testid = "midpoint";
-        el.dataset.path = String(pi);
-        el.dataset.segment = String(si);
-        el.title = "Click to add a point here";
-        el.setAttribute("aria-label", el.title);
-        el.addEventListener("click", (e) => {
-          e.stopPropagation();
-          this.handlers.onMidpointClick(pi, si, mid);
-        });
-        this.markers.push(new Marker({ element: el }).setLngLat(mid).addTo(this.map));
-      }
-    });
+    for (const { line, path: pi, segment: si, a, b } of segments) {
+      // The midpoint in screen space, so the + sits on the drawn line.
+      const pa = this.map.project(a);
+      const pb = this.map.project(b);
+      if (Math.hypot(pa.x - pb.x, pa.y - pb.y) < 30) continue;
+      const ll = this.map.unproject([(pa.x + pb.x) / 2, (pa.y + pb.y) / 2]);
+      const mid: LngLat = [ll.lng, ll.lat];
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "midpoint";
+      el.textContent = "+";
+      el.dataset.testid = "midpoint";
+      el.dataset.line = line;
+      el.dataset.path = String(pi);
+      el.dataset.segment = String(si);
+      el.title = "Click to add a point here";
+      el.setAttribute("aria-label", el.title);
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.handlers.onMidpointClick(line, pi, si, mid);
+      });
+      this.markers.push(new Marker({ element: el }).setLngLat(mid).addTo(this.map));
+    }
   }
 
   fitTo(paths: Path[]) {
@@ -431,6 +491,11 @@ export class TraceMap {
       { padding: 80, maxZoom: 18, duration: 0 },
     );
   }
+
+  toScreen = (p: LngLat): { x: number; y: number } => {
+    const s = this.map.project(p);
+    return { x: s.x, y: s.y };
+  };
 
   pixelDistance(a: LngLat, b: { x: number; y: number }): number {
     const pa = this.map.project(a);

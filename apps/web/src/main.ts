@@ -1,20 +1,59 @@
-import { formatAcres, formatDistance, measure, type Path } from "@map-trace/geo";
-import { api, type TraceGroup, type TraceSummary } from "./api.ts";
+import {
+  computeFaces,
+  DIVIDER_PROBLEM_MESSAGES,
+  findDividerProblem,
+  formatAcres,
+  formatDistance,
+  type LngLat,
+  measure,
+  type Path,
+  samePoint,
+  traceDistanceM,
+} from "@map-trace/geo";
+import { api, type Section, type Trace, type TraceGroup, type TraceSummary } from "./api.ts";
 import {
   acceptsNewPoints,
   addPoint,
+  attachAt,
+  canAddDivider,
   canCloseAt,
   closeRing,
   type Draft,
+  deleteDivider,
+  deleteDividerPoint,
   deletePoint,
   emptyDraft,
+  extendDivider,
+  findSnap,
+  finishActive,
+  finishDivider,
+  finishedDividers,
   finishPath,
+  insertDividerPoint,
   insertPoint,
+  isOnSnapTarget,
+  LineKind,
+  moveDividerPoint,
   movePoint,
   pathIsClosed,
+  pointAt,
+  ringOf,
   savablePaths,
+  startDivider,
+  type VertexRef,
 } from "./editor.ts";
-import { type FillState, type ShownTrace, TraceMap, UNSAVED_COLOR, type VertexInfo } from "./map.ts";
+import {
+  type FillState,
+  LabelSet,
+  type MapLabel,
+  type SegmentInfo,
+  type ShownSection,
+  type ShownTrace,
+  TraceMap,
+  UNSAVED_COLOR,
+  type VertexInfo,
+} from "./map.ts";
+import { type LiveSection, layoutSections, type SectionDraft } from "./sections.ts";
 import { groupCheckState, selectionButtons } from "./selection.ts";
 import {
   parseSortSetting,
@@ -29,13 +68,24 @@ import "./style.css";
 
 // A second click this close to the last point ends the path (this is how double-click works).
 const FINISH_TOLERANCE_PX = 8;
+// A divider end this close to the ring or another divider snaps onto it.
+const SNAP_TOLERANCE_PX = 12;
+// The totals line shows the summed distance only when it differs from the covered distance by more than 1 ft.
+const SUMMED_DISTANCE_MIN_DIFF_M = 0.3048;
 
 interface EditState {
   id: string | null;
   name: string;
   draft: Draft;
   history: Draft[];
-  selected: { path: number; index: number } | null;
+  selected: VertexRef | null;
+  /** The next map click starts a divider. */
+  addingDivider: boolean;
+  sections: SectionDraft[];
+  live: LiveSection[];
+  /** Saved sections that the next save deletes, because they have no face now. */
+  removed: SectionDraft[];
+  confirmRemove: boolean;
   dirty: boolean;
   dragging: boolean;
   confirmLeave: string | null;
@@ -54,6 +104,7 @@ const traceMap = new TraceMap($<HTMLElement>("#map"), {
   onMapClick(p, px) {
     if (!edit) return;
     const d = edit.draft;
+    if (edit.addingDivider || d.activeDivider !== null) return addDividerPointAt(p, px);
     const path = d.active === null ? undefined : d.paths[d.active];
     const last = path?.[path.length - 1];
     if (last && traceMap.pixelDistance(last, px) < FINISH_TOLERANCE_PX) {
@@ -61,46 +112,108 @@ const traceMap = new TraceMap($<HTMLElement>("#map"), {
       return;
     }
     if (!acceptsNewPoints(d)) {
-      flash("This trace is a closed ring. Drag, add, or delete its points to change it.");
+      flash("This trace is a closed ring. Drag, add, or delete its points to change it, or add a divider.");
       return;
     }
     change(addPoint(d, p));
   },
-  onVertexClick(pi, vi) {
+  onVertexClick(ref) {
     if (!edit) return;
     const d = edit.draft;
-    if (canCloseAt(d, pi, vi)) return change(closeRing(d));
-    const path = d.paths[pi] ?? [];
-    if (d.active === pi && vi === path.length - 1) return change(finishPath(d));
-    edit.selected = { path: pi, index: vi };
+    if (edit.addingDivider || d.activeDivider !== null) return onVertexClickWhileDividing(ref);
+    if (ref.line === LineKind.Path) {
+      if (canCloseAt(d, ref.path, ref.index)) return change(closeRing(d));
+      const path = d.paths[ref.path] ?? [];
+      if (d.active === ref.path && ref.index === path.length - 1) return change(finishPath(d));
+    }
+    edit.selected = ref;
     render();
   },
-  onVertexDelete(pi, vi) {
-    if (edit) change(deletePoint(edit.draft, pi, vi));
+  onVertexDelete(ref) {
+    if (edit) change(deleteVertex(edit.draft, ref));
   },
   onVertexDragStart() {
     if (!edit) return;
     edit.history.push(edit.draft);
     edit.dragging = true;
   },
-  onVertexDrag(pi, vi, p) {
+  onVertexDrag(ref, p) {
     if (!edit) return;
-    edit.draft = movePoint(edit.draft, pi, vi, p);
+    edit.draft =
+      ref.line === LineKind.Path
+        ? movePoint(edit.draft, ref.path, ref.index, p)
+        : moveDividerPoint(edit.draft, ref.path, ref.index, p);
     edit.dirty = true;
     render();
   },
-  onVertexDragEnd() {
+  onVertexDragEnd(ref) {
     if (!edit) return;
     edit.dragging = false;
+    edit.draft = snapDividerEnd(edit.draft, ref);
     render();
   },
-  onMidpointClick(pi, si, p) {
-    if (edit) change(insertPoint(edit.draft, pi, si, p));
+  onMidpointClick(line, pi, si, p) {
+    if (!edit) return;
+    change(
+      line === LineKind.Path ? insertPoint(edit.draft, pi, si, p) : insertDividerPoint(edit.draft, pi, si, p),
+    );
   },
 });
 traceMap.map.on("zoomend", () => edit && !edit.dragging && render());
 // Playwright reads the drawn features through this handle, because the map draws to a canvas.
 (window as unknown as { __mapTrace: unknown }).__mapTrace = traceMap.map;
+
+function deleteVertex(d: Draft, ref: VertexRef): Draft {
+  return ref.line === LineKind.Path
+    ? deletePoint(d, ref.path, ref.index)
+    : deleteDividerPoint(d, ref.path, ref.index);
+}
+
+/** A click while the user draws a divider: the first click starts it on a line, a click on a line ends it. */
+function addDividerPointAt(p: LngLat, px: { x: number; y: number }) {
+  if (!edit) return;
+  const d = edit.draft;
+  const divider = d.activeDivider === null ? undefined : d.dividers[d.activeDivider];
+  const last = divider?.[divider.length - 1];
+  if (last && traceMap.pixelDistance(last, px) < FINISH_TOLERANCE_PX) return change(finishDivider(d));
+  const snap = findSnap(d, px, traceMap.toScreen, SNAP_TOLERANCE_PX, d.activeDivider);
+  if (d.activeDivider === null) {
+    if (!snap) return flash("Start the divider on the boundary or on another divider.");
+    edit.addingDivider = false;
+    return change(startDivider(attachAt(d, snap), snap.point));
+  }
+  if (!snap) return change(extendDivider(d, p));
+  change(finishDivider(extendDivider(attachAt(d, snap), snap.point)));
+}
+
+/** A click on an existing point while the user draws a divider uses that exact point. */
+function onVertexClickWhileDividing(ref: VertexRef) {
+  if (!edit) return;
+  const d = edit.draft;
+  const p = pointAt(d, ref);
+  if (!p) return;
+  if (ref.line === LineKind.Divider && ref.path === d.activeDivider) {
+    const divider = d.dividers[ref.path] as Path;
+    if (ref.index === divider.length - 1) change(finishDivider(d));
+    return;
+  }
+  if (d.activeDivider === null) {
+    edit.addingDivider = false;
+    return change(startDivider(d, p));
+  }
+  change(finishDivider(extendDivider(d, p)));
+}
+
+/** A dragged divider end that lands near the ring or another divider joins it at an exact shared point. */
+function snapDividerEnd(d: Draft, ref: VertexRef): Draft {
+  if (ref.line !== LineKind.Divider) return d;
+  const divider = d.dividers[ref.path];
+  const p = pointAt(d, ref);
+  if (!divider || !p || (ref.index !== 0 && ref.index !== divider.length - 1)) return d;
+  if (isOnSnapTarget(d, p, ref.path)) return d;
+  const snap = findSnap(d, traceMap.toScreen(p), traceMap.toScreen, SNAP_TOLERANCE_PX, ref.path);
+  return snap ? moveDividerPoint(attachAt(d, snap), ref.path, ref.index, snap.point) : d;
+}
 
 function change(next: Draft) {
   if (!edit || next === edit.draft) return;
@@ -169,13 +282,14 @@ if (!("geolocation" in navigator)) {
 
 // ---------- Selection ----------
 // Selection lives outside the list view, so it survives a trip to the editor and back. It is also kept in
-// localStorage, like the overlay toggle, so it survives a reload.
+// localStorage, like the overlay toggle, so it survives a reload. It holds trace ids and section ids. A section is
+// selected on its own: selecting a trace does not select its sections.
 
 const SELECTION_KEY = "map-trace.selection";
 const selected = new Set<string>(loadIds(SELECTION_KEY));
 let summaries: TraceSummary[] = [];
 // The list has no points, so the paths of selected traces come from GET /api/traces/:id.
-const pathCache = new Map<string, { updatedAt: string; paths: Path[] }>();
+const pathCache = new Map<string, Pick<Trace, "updatedAt" | "paths" | "dividers" | "sections">>();
 
 function loadIds(key: string): string[] {
   try {
@@ -200,39 +314,67 @@ function saveSelection() {
 
 function setSummaries(traces: TraceSummary[]) {
   summaries = traces;
-  const ids = new Set(traces.map((t) => t.id));
+  const ids = new Set(traces.flatMap((t) => [t.id, ...t.sections.map((s) => s.id)]));
   for (const id of selected) if (!ids.has(id)) selected.delete(id);
   saveSelection();
 }
 
 async function loadSelectedPaths() {
-  const missing = summaries.filter(
-    (t) => selected.has(t.id) && pathCache.get(t.id)?.updatedAt !== t.updatedAt,
-  );
+  const missing = summaries.filter((t) => isShown(t) && pathCache.get(t.id)?.updatedAt !== t.updatedAt);
   await Promise.all(
     missing.map(async (t) => {
       const full = await api.get(t.id);
-      pathCache.set(t.id, { updatedAt: full.updatedAt, paths: full.paths });
+      pathCache.set(t.id, full);
     }),
   );
 }
 
-function shownTraces(): ShownTrace[] {
-  return summaries.flatMap((t) => {
-    const paths = pathCache.get(t.id)?.paths;
-    // The editor draws the trace it has open.
-    if (!selected.has(t.id) || !paths || t.id === edit?.id) return [];
-    return [{ id: t.id, color: t.color, isClosed: t.isClosed, paths }];
-  });
+/** True if the trace or one of its sections is selected. */
+function isShown(t: TraceSummary) {
+  return selected.has(t.id) || t.sections.some((s) => selected.has(s.id));
 }
 
-function drawSelection() {
-  traceMap.drawSelection(shownTraces());
+interface ShownItems {
+  traces: ShownTrace[];
+  sections: ShownSection[];
+  labels: MapLabel[];
+}
+
+// Section names show when the trace or the section is selected.
+function shownItems(colorOf: (t: TraceSummary) => string = (t) => t.color): ShownItems {
+  const items: ShownItems = { traces: [], sections: [], labels: [] };
+  for (const t of summaries) {
+    const full = pathCache.get(t.id);
+    // The editor draws the trace it has open.
+    if (!isShown(t) || !full || t.id === edit?.id) continue;
+    const color = colorOf(t);
+    const traceSelected = selected.has(t.id);
+    if (traceSelected) {
+      items.traces.push({
+        id: t.id,
+        color,
+        isClosed: t.isClosed,
+        paths: full.paths,
+        dividers: full.dividers,
+      });
+    }
+    for (const s of full.sections) {
+      const sectionSelected = selected.has(s.id);
+      if (sectionSelected) items.sections.push({ id: s.id, color, ring: s.ring });
+      if (traceSelected || sectionSelected) items.labels.push({ text: s.name, at: s.anchor });
+    }
+  }
+  return items;
+}
+
+function drawSelection(items: ShownItems = shownItems()) {
+  traceMap.drawSelection(items.traces, items.sections);
+  traceMap.setLabels(LabelSet.Selection, items.labels);
 }
 
 function fitSelection() {
-  const paths = shownTraces().flatMap((t) => t.paths);
-  traceMap.fitTo(paths);
+  const items = shownItems();
+  traceMap.fitTo([...items.traces.flatMap((t) => t.paths), ...items.sections.map((s) => s.ring)]);
 }
 
 async function showSelection(fit: boolean) {
@@ -269,7 +411,7 @@ async function route() {
     panel.innerHTML = `<p class="muted">Loading trace…</p>`;
     try {
       const t = await api.get(id);
-      startEdit(t.id, t.name, t.color, { paths: t.paths, active: null });
+      startEdit(t.id, t.name, t.color, { ...emptyDraft(), paths: t.paths, dividers: t.dividers }, t.sections);
       traceMap.fitTo(t.paths);
       showSelection(false);
     } catch (err) {
@@ -303,8 +445,9 @@ function listError(message: string) {
 
 async function showList(error?: string) {
   edit = null;
-  traceMap.drawShapes([], "none");
-  traceMap.drawHandles([], null, [], false);
+  traceMap.drawShapes([], [], "none");
+  traceMap.drawHandles([], [], null, false);
+  traceMap.setLabels(LabelSet.Edit, []);
   drawSelection();
   panel.innerHTML = `
     <header class="bar"><h1>Traces</h1>
@@ -386,7 +529,12 @@ async function updateTotals() {
   try {
     const s = await api.summarize([...selected]);
     if (request !== totalsRequest) return;
-    const parts = [`${s.count} selected`, formatDistance(s.distanceM).primary];
+    const distanceSummed = Math.abs(s.distanceM - s.coveredDistanceM) > SUMMED_DISTANCE_MIN_DIFF_M;
+    const parts = [
+      `${s.count} selected`,
+      formatDistance(s.coveredDistanceM).primary +
+        (distanceSummed ? ` (${formatDistance(s.distanceM).primary} summed)` : ""),
+    ];
     if (s.coveredAcres !== null) {
       const summed = s.summedAcres !== null && Math.abs(s.summedAcres - s.coveredAcres) > 0.01;
       parts.push(
@@ -413,7 +561,8 @@ function updateSelectionButtons() {
   const all = button("select-all");
   if (all) all.disabled = !can.canSelectAll;
   const none = button("deselect-all");
-  if (none) none.disabled = !can.canDeselectAll;
+  // Sections count too: the selection can hold only sections.
+  if (none) none.disabled = selected.size === 0;
 }
 
 async function setAll(on: boolean) {
@@ -438,6 +587,10 @@ function syncChecks() {
     const id = box.closest("li")?.dataset.id;
     box.checked = id !== undefined && selected.has(id);
   }
+  for (const box of panel.querySelectorAll<HTMLInputElement>("[data-testid=section-select]")) {
+    const id = box.closest<HTMLElement>("li")?.dataset.sectionId;
+    box.checked = id !== undefined && selected.has(id);
+  }
   for (const box of panel.querySelectorAll<HTMLInputElement>("[data-testid=group-select]")) {
     const state = groupCheckState(
       membersOf(groupIdOf(box)).map((t) => t.id),
@@ -459,9 +612,7 @@ function rowTrace(target: EventTarget | null) {
 function onListInput(e: Event) {
   const row = rowTrace(e.target);
   if (row?.input.type !== "color") return;
-  traceMap.drawSelection(
-    shownTraces().map((t) => (t.id === row.trace.id ? { ...t, color: row.input.value } : t)),
-  );
+  drawSelection(shownItems((t) => (t.id === row.trace.id ? row.input.value : t.color)));
 }
 
 async function onListChange(e: Event) {
@@ -473,6 +624,8 @@ async function onListChange(e: Event) {
       return onGroupMenu(el as HTMLSelectElement);
     case "trace-menu":
       return onTraceMenu(el as HTMLSelectElement);
+    case "section-select":
+      return onSectionCheck(el as HTMLInputElement);
   }
   const row = rowTrace(e.target);
   if (!row) return;
@@ -493,6 +646,55 @@ async function onListChange(e: Event) {
     listError(`Could not save the color: ${(err as Error).message}`);
   }
   drawSelection();
+}
+
+async function onSectionCheck(box: HTMLInputElement) {
+  const id = box.closest<HTMLElement>("li")?.dataset.sectionId;
+  if (!id) return;
+  listError("");
+  if (box.checked) selected.add(id);
+  else selected.delete(id);
+  await selectionChanged(box.checked);
+}
+
+// ---------- Sections in the list ----------
+// A trace with sections has an arrow like a group. The browser keeps the open traces, the same as the open groups.
+
+const SECTIONS_OPEN_KEY = "map-trace.sections-open";
+const openSections = new Set<string>(loadIds(SECTIONS_OPEN_KEY));
+
+function sectionRows(t: TraceSummary) {
+  if (t.sections.length === 0) return "";
+  const open = openSections.has(t.id);
+  const rows = t.sections.map(
+    (s) => `<li class="section" data-section-id="${s.id}" data-testid="section-row">
+      <input type="checkbox" data-testid="section-select" aria-label="Show ${esc(s.name)} on the map" />
+      <span class="name" data-testid="section-row-name">${esc(s.name)}</span>
+      <span class="meta"><span data-testid="section-row-area">${formatAcres(s.areaAcres)}</span>
+        · ${formatDistance(s.perimeterM).primary}</span></li>`,
+  );
+  return `<ul class="traces sections" data-testid="trace-sections" ${open ? "" : "hidden"}>${rows.join("")}</ul>`;
+}
+
+function sectionsToggle(t: TraceSummary) {
+  if (t.sections.length === 0) return "";
+  const open = openSections.has(t.id);
+  return `<button class="toggle" data-testid="sections-toggle" aria-expanded="${open}"
+    aria-label="Expand or collapse the sections of ${esc(t.name)}">${open ? "▾" : "▸"}</button>`;
+}
+
+function toggleSections(button: HTMLButtonElement) {
+  const row = button.closest<HTMLElement>("li[data-id]");
+  const id = row?.dataset.id;
+  if (!row || !id) return;
+  const open = !openSections.has(id);
+  if (open) openSections.add(id);
+  else openSections.delete(id);
+  saveIds(SECTIONS_OPEN_KEY, openSections);
+  button.setAttribute("aria-expanded", String(open));
+  button.textContent = open ? "▾" : "▸";
+  const list = row.querySelector<HTMLElement>("[data-testid=trace-sections]");
+  if (list) list.hidden = !open;
 }
 
 // ---------- Groups ----------
@@ -545,13 +747,13 @@ function traceRow(t: TraceSummary) {
       ? `<button class="drag" data-testid="trace-drag" title="Drag, or press Alt+Up or Alt+Down"
           aria-label="Move ${esc(t.name)}. Press Alt+Up or Alt+Down.">⋮⋮</button>`
       : "";
-  return `<li data-id="${t.id}" draggable="true">${handle}
+  return `<li data-id="${t.id}" draggable="true">${handle}${sectionsToggle(t)}
     <input type="checkbox" data-testid="trace-select" aria-label="Show ${esc(t.name)} on the map" />
     <input type="color" data-testid="trace-color" aria-label="Color of ${esc(t.name)}" value="${t.color}" />
     <a href="#/trace/${t.id}" data-testid="trace-item" draggable="false">
     <span class="name">${esc(t.name)}</span>
     <span class="meta"><span data-testid="trace-item-distance">${d.primary}</span>${area}</span></a>
-    ${menu}</li>`;
+    ${menu}${sectionRows(t)}</li>`;
 }
 
 function groupRow(g: TraceGroup) {
@@ -699,6 +901,7 @@ function onTraceMenu(menu: HTMLSelectElement) {
 
 function onListClick(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+  if (button?.dataset.testid === "sections-toggle") return toggleSections(button);
   const id = button && groupIdOf(button);
   if (!button || !id) return;
   if (button.dataset.testid === "group-toggle") {
@@ -880,7 +1083,14 @@ function saveCustomOrder(move: { ids: string[]; trace: TraceSummary; groupId: st
 
 // ---------- Edit view ----------
 
-function startEdit(id: string | null, name: string, color: string, draft: Draft) {
+function toSectionDrafts(sections: Section[]): SectionDraft[] {
+  return sections.map((s) => ({ key: s.id, id: s.id, name: s.name, anchor: s.anchor }));
+}
+
+let sectionKeyCounter = 0;
+const newSectionKey = () => `new-${++sectionKeyCounter}`;
+
+function startEdit(id: string | null, name: string, color: string, draft: Draft, sections: Section[] = []) {
   traceMap.setEditColor(color);
   edit = {
     id,
@@ -888,6 +1098,11 @@ function startEdit(id: string | null, name: string, color: string, draft: Draft)
     draft,
     history: [],
     selected: null,
+    addingDivider: false,
+    sections: toSectionDrafts(sections),
+    live: [],
+    removed: [],
+    confirmRemove: false,
     dirty: false,
     dragging: false,
     confirmLeave: null,
@@ -903,11 +1118,18 @@ function startEdit(id: string | null, name: string, color: string, draft: Draft)
     </header>
     <label class="field">Name <input data-testid="trace-name" maxlength="200" autocomplete="off" /></label>
     <section class="stats" aria-live="polite">
-      <div><span class="label">Distance</span>
+      <div><span class="label" data-testid="distance-label">Distance</span>
         <strong data-testid="distance"></strong>
         <span class="secondary" data-testid="distance-metric"></span></div>
-      <div data-testid="area-box"><span class="label">Area</span>
+      <div data-testid="area-box"><span class="label" data-testid="area-label">Area</span>
         <strong data-testid="area"></strong></div>
+    </section>
+    <section class="sections-box" data-testid="sections-box">
+      <h2>Sections</h2>
+      <table class="sections-table">
+        <thead><tr><th>Name</th><th>Area</th><th>Perimeter</th></tr></thead>
+        <tbody data-testid="sections"></tbody>
+      </table>
     </section>
     <p class="status" data-testid="status"></p>
     <p class="hint" data-testid="hint"></p>
@@ -916,11 +1138,22 @@ function startEdit(id: string | null, name: string, color: string, draft: Draft)
       <button data-testid="undo" title="Ctrl/Cmd+Z">Undo</button>
       <button data-testid="delete-point" title="Delete">Delete point</button>
     </div>
+    <div class="row" data-testid="divider-tools">
+      <button data-testid="add-divider">Add divider</button>
+      <button data-testid="delete-divider">Delete divider</button>
+    </div>
     <p class="notice" data-testid="notice" role="status"></p>
     <p class="error" data-testid="error" role="alert"></p>
     <div class="row end">
       <button data-testid="delete-trace" class="danger"></button>
       <button data-testid="save" class="primary">Save</button>
+    </div>
+    <div class="confirm" data-testid="confirm-remove">
+      <p data-testid="confirm-remove-text"></p>
+      <div class="row end">
+        <button data-testid="remove-cancel">Keep editing</button>
+        <button data-testid="remove-save" class="danger">Save anyway</button>
+      </div>
     </div>
     <div class="confirm" data-testid="confirm-leave">
       <p>Discard unsaved changes?</p>
@@ -939,10 +1172,33 @@ function startEdit(id: string | null, name: string, color: string, draft: Draft)
   };
   if (!id) nameInput.select();
   $<HTMLButtonElement>("[data-testid=back]").onclick = () => go("#/");
-  $<HTMLButtonElement>("[data-testid=finish-path]").onclick = () => edit && change(finishPath(edit.draft));
+  $<HTMLButtonElement>("[data-testid=finish-path]").onclick = () => edit && change(finishActive(edit.draft));
+  $<HTMLButtonElement>("[data-testid=add-divider]").onclick = () => {
+    if (!edit) return;
+    edit.addingDivider = !edit.addingDivider;
+    render();
+  };
+  $<HTMLButtonElement>("[data-testid=delete-divider]").onclick = () => {
+    if (edit?.selected?.line === LineKind.Divider) change(deleteDivider(edit.draft, edit.selected.path));
+  };
+  $<HTMLButtonElement>("[data-testid=remove-cancel]").onclick = () => {
+    if (edit) edit.confirmRemove = false;
+    render();
+  };
+  $<HTMLButtonElement>("[data-testid=remove-save]").onclick = () => save(true);
+  $<HTMLElement>("[data-testid=sections]").oninput = (e) => {
+    const input = e.target as HTMLInputElement;
+    const key = input.closest<HTMLElement>("tr")?.dataset.key;
+    const section = edit?.sections.find((s) => s.key === key);
+    if (!edit || !section) return;
+    section.name = input.value;
+    edit.dirty = true;
+    edit.error = null;
+    render();
+  };
   $<HTMLButtonElement>("[data-testid=undo]").onclick = undo;
   $<HTMLButtonElement>("[data-testid=delete-point]").onclick = deleteSelected;
-  $<HTMLButtonElement>("[data-testid=save]").onclick = save;
+  $<HTMLButtonElement>("[data-testid=save]").onclick = () => save(false);
   $<HTMLButtonElement>("[data-testid=delete-trace]").onclick = removeTrace;
   $<HTMLButtonElement>("[data-testid=keep-editing]").onclick = () => {
     if (edit) edit.confirmLeave = null;
@@ -958,40 +1214,75 @@ function startEdit(id: string | null, name: string, color: string, draft: Draft)
 
 function deleteSelected() {
   if (!edit?.selected) return;
-  change(deletePoint(edit.draft, edit.selected.path, edit.selected.index));
+  change(deleteVertex(edit.draft, edit.selected));
 }
 
-function vertexInfos(d: Draft, selected: EditState["selected"]): VertexInfo[] {
+const sameRef = (a: VertexRef | null, b: VertexRef) =>
+  a !== null && a.line === b.line && a.path === b.path && a.index === b.index;
+
+// One handle per spot. Where a divider point sits on a ring point or on a point of an earlier divider, only the first
+// divider handle shows. A drag of it moves the divider points there and leaves the ring (see moveDividerPoint).
+function vertexInfos(d: Draft, selected: VertexRef | null): VertexInfo[] {
   const out: VertexInfo[] = [];
+  const dividerPoints = d.dividers.flat();
   d.paths.forEach((path, pi) => {
     // A ring repeats its first point at the end; draw that corner once.
     const n = pathIsClosed(path) ? path.length - 1 : path.length;
     for (let vi = 0; vi < n; vi++) {
-      out.push({
-        path: pi,
-        index: vi,
-        closable: canCloseAt(d, pi, vi),
-        selected: selected?.path === pi && selected.index === vi,
-      });
+      const point = path[vi] as LngLat;
+      if (dividerPoints.some((q) => samePoint(q, point))) continue;
+      const ref = { line: LineKind.Path, path: pi, index: vi };
+      out.push({ ref, point, closable: canCloseAt(d, pi, vi), selected: sameRef(selected, ref) });
     }
+  });
+  const drawn: LngLat[] = [];
+  d.dividers.forEach((line, pi) => {
+    line.forEach((point, vi) => {
+      if (drawn.some((q) => samePoint(q, point))) return;
+      drawn.push(point);
+      const ref = { line: LineKind.Divider, path: pi, index: vi };
+      out.push({ ref, point, closable: false, selected: sameRef(selected, ref) });
+    });
   });
   return out;
 }
 
-function hintFor(d: Draft, kind: string): string {
+function segmentInfos(d: Draft): SegmentInfo[] {
+  const of = (line: LineKind, paths: Path[]) =>
+    paths.flatMap((path, pi) =>
+      path.slice(0, -1).map((a, si) => ({ line, path: pi, segment: si, a, b: path[si + 1] as LngLat })),
+    );
+  return [...of(LineKind.Path, d.paths), ...of(LineKind.Divider, d.dividers)];
+}
+
+/** The last point of the line in progress, for the dashed preview line. */
+function previewFrom(d: Draft): LngLat | null {
+  const line =
+    d.activeDivider !== null ? d.dividers[d.activeDivider] : d.active !== null ? d.paths[d.active] : null;
+  return line?.[line.length - 1] ?? null;
+}
+
+function hintFor(d: Draft, kind: string, addingDivider: boolean): string {
+  if (addingDivider) return "Click the boundary or a divider to start the divider.";
+  if (d.activeDivider !== null)
+    return "Click inside to bend the divider. Click the boundary or another divider to end it.";
   const active = d.active === null ? undefined : d.paths[d.active];
   if (d.paths.length === 0) return "Click the map to start a path.";
   if (active && active.length >= 3)
     return "Click to add points. Click the green first point to close a ring, or press Enter (or double-click) to end the path.";
   if (active) return "Click to add points. Press Enter or double-click to end the path.";
   if (kind === "closed")
-    return "Drag a point to move it. Click a + to add a point. Right-click a point to delete it.";
+    return "Drag a point to move it. Click a + to add a point. Right-click a point to delete it. Click Add divider to split the area into sections.";
   return "Click the map to start a separate path. Drag a point to move it. Click a + to add a point. Right-click a point to delete it.";
 }
 
-function statusFor(d: Draft, kind: string): string {
+function statusFor(d: Draft, kind: string, dividerProblem: string | null): string {
+  if (dividerProblem) return dividerProblem;
   const paths = savablePaths(d);
   const segments = paths.reduce((n, p) => n + p.length - 1, 0);
+  const dividers = finishedDividers(d).length;
+  if (kind === "closed" && dividers)
+    return `Closed ring · ${segments} segments · ${dividers} divider${dividers === 1 ? "" : "s"}`;
   if (kind === "closed") return `Closed ring · ${segments} segments`;
   if (kind === "self-intersecting") return "Ring crosses itself";
   const s = `${segments} segment${segments === 1 ? "" : "s"}`;
@@ -1001,27 +1292,95 @@ function statusFor(d: Draft, kind: string): string {
   return `Open · ${s}${p}${why}`;
 }
 
+/** The first divider rule that the finished dividers break, as a message, or null. */
+function dividerProblemOf(d: Draft): string | null {
+  const problem = findDividerProblem(ringOf(d), finishedDividers(d));
+  return problem ? DIVIDER_PROBLEM_MESSAGES[problem] : null;
+}
+
+/** Faces of the ring and finished dividers. Null when the dividers break a rule, so the faces are not known. */
+function updateSections(e: EditState, dividerProblem: string | null) {
+  const ring = ringOf(e.draft);
+  const dividers = finishedDividers(e.draft);
+  if (dividerProblem || (!ring && dividers.length)) {
+    e.live = [];
+    e.removed = [];
+    return;
+  }
+  const faces = ring && dividers.length ? computeFaces(ring, dividers) : [];
+  const layout = layoutSections(faces, e.sections, newSectionKey);
+  e.sections = layout.sections;
+  e.live = layout.live;
+  e.removed = layout.removed;
+}
+
+// The rows are built again only when the set of sections changes, so typing in a name input keeps its focus.
+function renderSections(e: EditState) {
+  const body = $<HTMLElement>("[data-testid=sections]");
+  $("[data-testid=sections-box]").hidden = e.live.length === 0;
+  const keys = e.live.map((s) => s.section.key).join(",");
+  if (body.dataset.keys !== keys) {
+    body.dataset.keys = keys;
+    body.innerHTML = e.live
+      .map(
+        (s) => `<tr data-key="${s.section.key}" data-testid="section">
+          <td><input data-testid="section-name" maxlength="200" aria-label="Section name" /></td>
+          <td data-testid="section-area"></td><td data-testid="section-perimeter"></td></tr>`,
+      )
+      .join("");
+  }
+  for (const s of e.live) {
+    const row = body.querySelector<HTMLElement>(`tr[data-key="${s.section.key}"]`);
+    if (!row) continue;
+    const input = row.querySelector<HTMLInputElement>("input") as HTMLInputElement;
+    if (document.activeElement !== input) input.value = s.section.name;
+    (row.querySelector("[data-testid=section-area]") as HTMLElement).textContent = formatAcres(s.areaAcres);
+    (row.querySelector("[data-testid=section-perimeter]") as HTMLElement).textContent = formatDistance(
+      s.perimeterM,
+    ).primary;
+  }
+  traceMap.setLabels(
+    LabelSet.Edit,
+    e.live.map((s) => ({ text: `${s.section.name} · ${formatAcres(s.areaAcres)}`, at: s.section.anchor })),
+  );
+}
+
 function render() {
   if (!edit) return;
   const d = edit.draft;
   const m = measure(savablePaths(d));
+  const dividerProblem = dividerProblemOf(d);
+  updateSections(edit, dividerProblem);
   const fill: FillState =
     m.kind === "closed" ? "closed" : m.kind === "self-intersecting" ? "invalid" : "none";
-  traceMap.drawShapes(d.paths, fill);
-  if (!edit.dragging) traceMap.drawHandles(d.paths, d.active, vertexInfos(d, edit.selected), true);
+  traceMap.drawShapes(d.paths, d.dividers, fill);
+  if (!edit.dragging) {
+    const drawing = edit.addingDivider || d.activeDivider !== null;
+    // While a divider is drawn, + handles would take the clicks that should snap onto a line.
+    traceMap.drawHandles(vertexInfos(d, edit.selected), drawing ? [] : segmentInfos(d), previewFrom(d), true);
+  }
 
-  const dist = formatDistance(m.distanceM);
+  const divided = finishedDividers(d).length > 0;
+  const dist = formatDistance(m.distanceM + traceDistanceM(finishedDividers(d)));
+  $("[data-testid=distance-label]").textContent = divided ? "Total fence" : "Distance";
   $("[data-testid=distance]").textContent = dist.primary;
   $("[data-testid=distance-metric]").textContent = dist.secondary;
   $("[data-testid=area-box]").hidden = m.areaAcres === null;
+  $("[data-testid=area-label]").textContent = divided ? "Total area" : "Area";
   $("[data-testid=area]").textContent = m.areaAcres === null ? "" : formatAcres(m.areaAcres);
+  renderSections(edit);
   const status = $("[data-testid=status]");
-  status.textContent = statusFor(d, m.kind);
-  status.dataset.kind = m.kind;
-  $("[data-testid=hint]").textContent = hintFor(d, m.kind);
-  $<HTMLButtonElement>("[data-testid=finish-path]").disabled = d.active === null;
+  status.textContent = statusFor(d, m.kind, dividerProblem);
+  status.dataset.kind = dividerProblem ? "invalid-dividers" : m.kind;
+  $("[data-testid=hint]").textContent = hintFor(d, m.kind, edit.addingDivider);
+  $<HTMLButtonElement>("[data-testid=finish-path]").disabled = d.active === null && d.activeDivider === null;
   $<HTMLButtonElement>("[data-testid=undo]").disabled = edit.history.length === 0;
   $<HTMLButtonElement>("[data-testid=delete-point]").disabled = edit.selected === null;
+  $("[data-testid=divider-tools]").hidden = !ringOf(d) && d.dividers.length === 0;
+  const add = $<HTMLButtonElement>("[data-testid=add-divider]");
+  add.disabled = !edit.addingDivider && !canAddDivider(d);
+  add.textContent = edit.addingDivider ? "Cancel divider" : "Add divider";
+  $<HTMLButtonElement>("[data-testid=delete-divider]").disabled = edit.selected?.line !== LineKind.Divider;
   $("[data-testid=notice]").textContent = edit.notice ?? "";
   $("[data-testid=error]").textContent = edit.error ?? "";
   const save = $<HTMLButtonElement>("[data-testid=save]");
@@ -1031,32 +1390,57 @@ function render() {
   del.hidden = edit.id === null;
   del.textContent = edit.confirmDelete ? "Click again to delete" : "Delete trace";
   $("[data-testid=confirm-leave]").hidden = edit.confirmLeave === null;
+  $("[data-testid=confirm-remove]").hidden = !edit.confirmRemove;
+  $("[data-testid=confirm-remove-text]").textContent =
+    `Save deletes these sections: ${edit.removed.map((r) => `"${r.name}"`).join(", ")}. Save anyway?`;
 }
 
-async function save() {
+/** `confirmed` is true when the user already agreed that the save deletes sections. */
+async function save(confirmed: boolean) {
   if (!edit || edit.saving) return;
+  edit.draft = finishActive(edit.draft);
+  edit.addingDivider = false;
+  render();
   const name = edit.name.trim();
   const paths = savablePaths(edit.draft);
+  const dividers = edit.draft.dividers;
   const problem = !name
     ? "Enter a name."
     : paths.length === 0
       ? "Draw at least one segment."
       : measure(paths).kind === "self-intersecting"
         ? "Ring crosses itself. Move or delete a point so no edges cross, then save."
-        : null;
+        : (dividerProblemOf(edit.draft) ??
+          (edit.live.some((s) => !s.section.name.trim()) ? "Enter a name for every section." : null));
   if (problem) {
     edit.error = problem;
     render();
     return;
   }
-  edit.draft = finishPath(edit.draft);
+  if (edit.removed.length > 0 && !confirmed) {
+    edit.confirmRemove = true;
+    render();
+    return;
+  }
+  edit.confirmRemove = false;
   edit.saving = true;
   edit.error = null;
   render();
   const current = edit;
+  const body = {
+    name,
+    paths,
+    dividers,
+    sections: current.live.map(({ section: s }) => ({
+      ...(s.id ? { id: s.id } : {}),
+      name: s.name.trim(),
+      anchor: s.anchor,
+    })),
+  };
   try {
-    const t = current.id ? await api.update(current.id, name, paths) : await api.create(name, paths);
+    const t = current.id ? await api.update(current.id, body) : await api.create(body);
     current.id = t.id;
+    current.sections = toSectionDrafts(t.sections);
     if (edit === current) traceMap.setEditColor(t.color);
     current.dirty = false;
     current.notice = "Saved.";
@@ -1095,8 +1479,11 @@ document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !inField) {
     e.preventDefault();
     undo();
+  } else if (e.key === "Escape" && !inField && edit.addingDivider) {
+    edit.addingDivider = false;
+    render();
   } else if ((e.key === "Enter" || e.key === "Escape") && !inField) {
-    change(finishPath(edit.draft));
+    change(finishActive(edit.draft));
   } else if ((e.key === "Delete" || e.key === "Backspace") && !inField && edit.selected) {
     e.preventDefault();
     deleteSelected();

@@ -26,7 +26,7 @@ export function traceDistanceM(paths: Path[]): number {
   return paths.reduce((sum, p) => sum + pathDistanceM(p), 0);
 }
 
-const samePoint = (a: LngLat, b: LngLat) => a[0] === b[0] && a[1] === b[1];
+export const samePoint = (a: LngLat, b: LngLat) => a[0] === b[0] && a[1] === b[1];
 
 /**
  * Rules 1-3 of the closed-ring rule (see README): exactly one path, at least
@@ -41,12 +41,12 @@ export function isRing(paths: Path[]): boolean {
   return corners.size >= 3;
 }
 
-function orient(a: LngLat, b: LngLat, c: LngLat): number {
+export function orient(a: LngLat, b: LngLat, c: LngLat): number {
   const v = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
   return v > 0 ? 1 : v < 0 ? -1 : 0;
 }
 
-function onSegment(a: LngLat, b: LngLat, p: LngLat): boolean {
+export function onSegment(a: LngLat, b: LngLat, p: LngLat): boolean {
   return (
     Math.min(a[0], b[0]) <= p[0] &&
     p[0] <= Math.max(a[0], b[0]) &&
@@ -55,7 +55,7 @@ function onSegment(a: LngLat, b: LngLat, p: LngLat): boolean {
   );
 }
 
-function segmentsTouch(p1: LngLat, p2: LngLat, q1: LngLat, q2: LngLat): boolean {
+export function segmentsTouch(p1: LngLat, p2: LngLat, q1: LngLat, q2: LngLat): boolean {
   const o1 = orient(p1, p2, q1);
   const o2 = orient(p1, p2, q2);
   const o3 = orient(q1, q2, p1);

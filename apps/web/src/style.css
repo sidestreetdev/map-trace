@@ -426,3 +426,66 @@ button.link {
 .traces li[data-drop="below"] {
   box-shadow: 0 2px 0 var(--accent);
 }
+.traces li[data-id] > .toggle {
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: var(--muted);
+}
+.traces .sections {
+  flex-basis: 100%;
+  padding-left: 28px;
+}
+.traces .section {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.traces .section .name {
+  flex: 1;
+}
+.vertex.divider {
+  border-radius: 3px;
+}
+.sections-box h2 {
+  font-size: 14px;
+  margin: 0 0 6px;
+}
+.sections-box[hidden] {
+  display: none;
+}
+.sections-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.sections-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 500;
+}
+.sections-table td {
+  padding: 2px 4px 2px 0;
+}
+.sections-table input {
+  width: 100%;
+  font: inherit;
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid #374151;
+  background: #0b1220;
+  color: var(--text);
+}
+.section-label {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgb(17 24 39 / 0.8);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.traces li[data-id]:has(> .sections) {
+  flex-wrap: wrap;
+}
