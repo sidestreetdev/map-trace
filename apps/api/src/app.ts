@@ -32,11 +32,21 @@ const traceBody = {
   },
 } as const;
 
-const colorBody = {
+const tracePatchBody = {
   type: "object",
-  required: ["color"],
   additionalProperties: false,
-  properties: { color },
+  anyOf: [{ required: ["color"] }, { required: ["groupId"] }],
+  properties: {
+    color,
+    groupId: { anyOf: [{ type: "string", format: "uuid" }, { type: "null" }] },
+  },
+} as const;
+
+const groupBody = {
+  type: "object",
+  required: ["name"],
+  additionalProperties: false,
+  properties: { name: { type: "string", minLength: 1, maxLength: 200 } },
 } as const;
 
 const idParams = {
@@ -70,6 +80,7 @@ interface TraceRow {
   id: string;
   name: string;
   color: string;
+  group_id: string | null;
   is_closed: boolean;
   distance_m: number;
   area_acres: number | null;
@@ -78,7 +89,7 @@ interface TraceRow {
   geojson?: string;
 }
 
-const COLUMNS = "id, name, color, is_closed, distance_m, area_acres, created_at, updated_at";
+const COLUMNS = "id, name, color, group_id, is_closed, distance_m, area_acres, created_at, updated_at";
 // 15 digits keeps the stored doubles exact, so a closed ring stays closed on the way back.
 const WITH_GEOM = `${COLUMNS}, ST_AsGeoJSON(geom, 15) AS geojson`;
 
@@ -87,6 +98,7 @@ function toDto(row: TraceRow) {
     id: row.id,
     name: row.name,
     color: row.color,
+    groupId: row.group_id,
     isClosed: row.is_closed,
     distanceM: row.distance_m,
     areaAcres: row.area_acres,
@@ -94,6 +106,22 @@ function toDto(row: TraceRow) {
     updatedAt: row.updated_at.toISOString(),
     ...(row.geojson ? { paths: (JSON.parse(row.geojson) as { coordinates: Path[] }).coordinates } : {}),
   };
+}
+
+interface GroupRow {
+  id: string;
+  name: string;
+  created_at: Date;
+}
+
+const GROUP_COLUMNS = "id, name, created_at";
+
+function groupDto(row: GroupRow) {
+  return { id: row.id, name: row.name, createdAt: row.created_at.toISOString() };
+}
+
+function isForeignKeyError(err: unknown) {
+  return (err as { code?: string }).code === "23503";
 }
 
 function measureOrReject(body: TraceBody) {
@@ -205,18 +233,27 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
     },
   );
 
-  // Color only, so the list can change it without the points. A color is a view choice, not an edit of the trace,
-  // so updated_at (and with it the list order) stays the same.
-  app.patch<{ Params: { id: string }; Body: { color: string } }>(
+  // Color and group only, so the list can change them without the points. Both are list choices, not edits of the
+  // trace, so updated_at (and with it the list order) stays the same.
+  app.patch<{ Params: { id: string }; Body: { color?: string; groupId?: string | null } }>(
     "/api/traces/:id",
-    { schema: { params: idParams, body: colorBody } },
+    { schema: { params: idParams, body: tracePatchBody } },
     async (req, reply) => {
-      const { rows } = await pool.query<TraceRow>(
-        `UPDATE traces SET color = $2 WHERE id = $1 RETURNING ${COLUMNS}`,
-        [req.params.id, req.body.color.toLowerCase()],
-      );
-      if (!rows[0]) return reply.code(404).send({ message: "Trace not found" });
-      return toDto(rows[0]);
+      const { color, groupId } = req.body;
+      try {
+        const { rows } = await pool.query<TraceRow>(
+          `UPDATE traces
+           SET color = COALESCE($2, color),
+               group_id = CASE WHEN $3 THEN $4::uuid ELSE group_id END
+           WHERE id = $1 RETURNING ${COLUMNS}`,
+          [req.params.id, color?.toLowerCase() ?? null, groupId !== undefined, groupId ?? null],
+        );
+        if (!rows[0]) return reply.code(404).send({ message: "Trace not found" });
+        return toDto(rows[0]);
+      } catch (err) {
+        if (isForeignKeyError(err)) return reply.code(404).send({ message: "Group not found" });
+        throw err;
+      }
     },
   );
 
@@ -226,6 +263,44 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
     async (req, reply) => {
       const { rowCount } = await pool.query("DELETE FROM traces WHERE id = $1", [req.params.id]);
       if (!rowCount) return reply.code(404).send({ message: "Trace not found" });
+      return reply.code(204).send();
+    },
+  );
+
+  app.get("/api/groups", async () => {
+    const { rows } = await pool.query<GroupRow>(
+      `SELECT ${GROUP_COLUMNS} FROM trace_groups ORDER BY lower(name), id`,
+    );
+    return rows.map(groupDto);
+  });
+
+  app.post<{ Body: { name: string } }>("/api/groups", { schema: { body: groupBody } }, async (req, reply) => {
+    const { rows } = await pool.query<GroupRow>(
+      `INSERT INTO trace_groups (name) VALUES ($1) RETURNING ${GROUP_COLUMNS}`,
+      [req.body.name],
+    );
+    return reply.code(201).send(groupDto(rows[0] as GroupRow));
+  });
+
+  app.patch<{ Params: { id: string }; Body: { name: string } }>(
+    "/api/groups/:id",
+    { schema: { params: idParams, body: groupBody } },
+    async (req, reply) => {
+      const { rows } = await pool.query<GroupRow>(
+        `UPDATE trace_groups SET name = $2 WHERE id = $1 RETURNING ${GROUP_COLUMNS}`,
+        [req.params.id, req.body.name],
+      );
+      if (!rows[0]) return reply.code(404).send({ message: "Group not found" });
+      return groupDto(rows[0]);
+    },
+  );
+
+  app.delete<{ Params: { id: string } }>(
+    "/api/groups/:id",
+    { schema: { params: idParams } },
+    async (req, reply) => {
+      const { rowCount } = await pool.query("DELETE FROM trace_groups WHERE id = $1", [req.params.id]);
+      if (!rowCount) return reply.code(404).send({ message: "Group not found" });
       return reply.code(204).send();
     },
   );
