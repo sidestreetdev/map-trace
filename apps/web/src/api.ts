@@ -14,6 +14,15 @@ export interface Trace extends TraceSummary {
   paths: Path[];
 }
 
+export interface SelectionSummary {
+  count: number;
+  distanceM: number;
+  /** Plain sum of the stored acres of the closed traces. Null when none is closed. */
+  summedAcres: number | null;
+  /** Area of the union of the closed rings, so an overlap counts once. Null when none is closed. */
+  coveredAcres: number | null;
+}
+
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
@@ -34,5 +43,6 @@ export const api = {
   update: (id: string, name: string, paths: Path[]) =>
     call<Trace>("PUT", `/api/traces/${id}`, { name, paths }),
   setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
+  summarize: (ids: string[]) => call<SelectionSummary>("POST", "/api/traces/summary", { ids }),
   remove: (id: string) => call<void>("DELETE", `/api/traces/${id}`),
 };

@@ -295,6 +295,7 @@ async function showList(error?: string) {
   panel.innerHTML = `
     <header class="bar"><h1>Traces</h1>
       <button class="primary" data-testid="new-trace">New trace</button></header>
+    <p class="muted" data-testid="selection-totals" hidden></p>
     <div class="row"><button data-testid="fit-selection" disabled>Fit to selection</button></div>
     <p class="error" data-testid="list-error" role="alert">${error ? esc(error) : ""}</p>
     <ul class="traces" data-testid="trace-list"><li class="muted">Loading…</li></ul>`;
@@ -332,7 +333,39 @@ async function showList(error?: string) {
   list.onchange = onListChange;
   list.oninput = onListInput;
   updateFitButton();
+  updateTotals();
   showSelection(false);
+}
+
+let totalsRequest = 0;
+
+// The totals come from the server because the covered area needs a union of the rings. A newer call makes
+// an older answer stale, so a slow reply cannot overwrite the current selection.
+async function updateTotals() {
+  const line = panel.querySelector<HTMLElement>("[data-testid=selection-totals]");
+  if (!line) return;
+  const request = ++totalsRequest;
+  if (selected.size === 0) {
+    line.hidden = true;
+    return;
+  }
+  try {
+    const s = await api.summarize([...selected]);
+    if (request !== totalsRequest) return;
+    const parts = [`${s.count} selected`, formatDistance(s.distanceM).primary];
+    if (s.coveredAcres !== null) {
+      const summed = s.summedAcres !== null && Math.abs(s.summedAcres - s.coveredAcres) > 0.01;
+      parts.push(
+        formatAcres(s.coveredAcres) + (summed ? ` (${formatAcres(s.summedAcres as number)} summed)` : ""),
+      );
+    }
+    line.textContent = parts.join(" · ");
+    line.hidden = false;
+  } catch (err) {
+    if (request !== totalsRequest) return;
+    line.hidden = true;
+    listError(`Could not load the totals: ${(err as Error).message}`);
+  }
 }
 
 function updateFitButton() {
@@ -366,6 +399,7 @@ async function onListChange(e: Event) {
     else selected.delete(trace.id);
     saveSelection();
     updateFitButton();
+    updateTotals();
     // Fit only when a trace joins, so unchecking one does not move the map.
     await showSelection(input.checked);
     return;
