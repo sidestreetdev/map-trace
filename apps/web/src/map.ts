@@ -95,7 +95,7 @@ const SATELLITE_STYLE = {
           tiles: [`${ESRI_REFERENCE}/${l.service}/MapServer/tile/{z}/{y}/{x}`],
           tileSize: 256,
           maxzoom: l.maxzoom,
-          attribution: "Boundaries and places &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors",
+          attribution: "Labels &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors",
         },
       ]),
     ),

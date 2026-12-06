@@ -41,6 +41,15 @@ off and the app shows a short message.
 The panel shows distance in feet below 0.1 mile, and in miles above that. Meters or kilometers show below in small text.
 Area shows in acres.
 
+## Boundaries and place names
+
+The map draws country and state or province borders, place names (countries, states, cities, towns), and roads with
+road names on top of the imagery. Esri decides which names show at each zoom level, so names appear and disappear as you
+zoom. Traces draw above this overlay, and the overlay does not take clicks.
+
+Click the "Aa" button below the zoom buttons to turn the overlay off and on. It is on by default. The browser keeps your
+choice in `localStorage` (key `map-trace.overlay`), so it survives a reload.
+
 ## The closed-ring rule
 
 These four rules decide if a trace is closed. All four must be true.
@@ -65,6 +74,10 @@ open path.
 
 - Map: MapLibre GL JS with Esri World Imagery tiles. The tiles are free and need no API key. The map shows the
   attribution that Esri requires.
+- Overlay: Esri `Reference/World_Boundaries_and_Places` and `Reference/World_Transportation` raster tiles. They match
+  the imagery, need no API key, and show the attribution that Esri requires. The places tiles hold names only to zoom
+  15, so MapLibre stretches them above that. At the default zoom 16 few place names are in view, so the road tiles
+  (road names hold to about zoom 19) join the overlay under the same toggle.
 - Web: Vite and plain TypeScript, served by nginx. The UI is one map and one panel, so a UI framework adds weight
   with no benefit. nginx also sends `/api` to the API, so the browser sees one origin.
 - Math: GeographicLib (`geographiclib-geodesic`) in `packages/geo`. It gives geodesic distance and area on the WGS84
@@ -120,7 +133,7 @@ make lint      # Biome and TypeScript checks
 The unit tests compare the math against fixed values from sources outside this code. Each value has a comment that names
 its source: the GeographicLib documentation, the WGS84 definition, or a one-time PostGIS query.
 
-The Playwright tests block the satellite tiles. They click by pixel on the map and read the numbers in the side panel,
+The Playwright tests block the Esri tiles. They click by pixel on the map and read the numbers in the side panel,
 so they pass offline. They delete the traces that they make. The location tests set a fixed position and a
 fixed permission state, so they need no real GPS.
 
