@@ -2,6 +2,7 @@ import type { LngLat, Path } from "@map-trace/geo";
 import {
   type GeoJSONSource,
   GeolocateControl,
+  type IControl,
   Map as MapLibreMap,
   Marker,
   NavigationControl,
@@ -17,6 +18,61 @@ setWorkerUrl(workerUrl);
 
 import type { FeatureCollection } from "geojson";
 
+const OVERLAY_KEY = "map-trace.overlay";
+// Esri place tiles hold names only to zoom 15 (zoom 16 is blank outside a few big cities). MapLibre stretches zoom 15
+// tiles above that. At the default zoom 16 few place names fall in view, so road tiles (roads and road names, which
+// stay filled to about zoom 19) join the overlay. Both layers share one toggle.
+const OVERLAY_LAYERS = [
+  { id: "overlay-roads", service: "World_Transportation", maxzoom: 19 },
+  { id: "overlay-places", service: "World_Boundaries_and_Places", maxzoom: 15 },
+];
+const ESRI_REFERENCE = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference";
+
+function overlayVisibility(): "visible" | "none" {
+  try {
+    return localStorage.getItem(OVERLAY_KEY) === "0" ? "none" : "visible";
+  } catch {
+    return "visible";
+  }
+}
+
+/** Button that turns the boundaries and place names layer on and off. The choice survives a reload. */
+class OverlayControl implements IControl {
+  private el = document.createElement("div");
+  // Kept here too, so the toggle still works when storage is blocked.
+  private visible = overlayVisibility() === "visible";
+
+  onAdd(map: MapLibreMap) {
+    this.el.className = "maplibregl-ctrl maplibregl-ctrl-group";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "overlay-toggle";
+    button.dataset.testid = "overlay-toggle";
+    button.title = "Boundaries and place names";
+    button.setAttribute("aria-label", button.title);
+    button.textContent = "Aa";
+    button.setAttribute("aria-pressed", String(this.visible));
+    button.addEventListener("click", () => {
+      this.visible = !this.visible;
+      try {
+        localStorage.setItem(OVERLAY_KEY, this.visible ? "1" : "0");
+      } catch {
+        // Storage can be blocked.
+      }
+      for (const l of OVERLAY_LAYERS) {
+        map.setLayoutProperty(l.id, "visibility", this.visible ? "visible" : "none");
+      }
+      button.setAttribute("aria-pressed", String(this.visible));
+    });
+    this.el.append(button);
+    return this.el;
+  }
+
+  onRemove() {
+    this.el.remove();
+  }
+}
+
 // Esri World Imagery needs no API key. Esri's terms require this attribution.
 const SATELLITE_STYLE = {
   version: 8 as const,
@@ -31,8 +87,29 @@ const SATELLITE_STYLE = {
       attribution:
         'Imagery &copy; <a href="https://www.esri.com/">Esri</a>, Maxar, Earthstar Geographics, and the GIS User Community',
     },
+    ...Object.fromEntries(
+      OVERLAY_LAYERS.map((l) => [
+        l.id,
+        {
+          type: "raster" as const,
+          tiles: [`${ESRI_REFERENCE}/${l.service}/MapServer/tile/{z}/{y}/{x}`],
+          tileSize: 256,
+          maxzoom: l.maxzoom,
+          attribution: "Boundaries and places &copy; Esri, HERE, Garmin, &copy; OpenStreetMap contributors",
+        },
+      ]),
+    ),
   },
-  layers: [{ id: "satellite", type: "raster" as const, source: "satellite" }],
+  layers: [
+    { id: "satellite", type: "raster" as const, source: "satellite" },
+    // Raster layers take no clicks, so map clicks still add points. Trace layers are added on load, above these.
+    ...OVERLAY_LAYERS.map((l) => ({
+      id: l.id,
+      type: "raster" as const,
+      source: l.id,
+      layout: { visibility: overlayVisibility() },
+    })),
+  ],
 };
 
 export const DEFAULT_VIEW = { center: [-93.625, 42.03] as LngLat, zoom: 16 };
@@ -84,6 +161,7 @@ export class TraceMap {
       touchPitch: false,
     });
     this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
+    this.map.addControl(new OverlayControl(), "top-right");
     this.map.addControl(new ScaleControl({ unit: "imperial" }), "bottom-right");
 
     // One-shot: centers once and shows a dot. No tracking, so it never feeds the trace editor.
