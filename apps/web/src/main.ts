@@ -125,6 +125,36 @@ function flash(message: string) {
   }, 3000);
 }
 
+// The panel notice only exists while editing; the locate button also works in the list view.
+const toastEl = $<HTMLElement>("#toast");
+let toastTimer: number | undefined;
+function toast(message: string) {
+  toastEl.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => {
+    toastEl.textContent = "";
+  }, 4000);
+}
+
+traceMap.locate.on("error", (e: unknown) => {
+  const code = (e as GeolocationPositionError).code;
+  toast(
+    code === 1 ? "Location is blocked. Allow it in the browser settings." : "Could not get your location.",
+  );
+});
+// MapLibre checks the Permissions API first, so it leaves the button on in a browser that has
+// that API but no geolocation. It also fires no error event, so set the state and message here.
+if (!("geolocation" in navigator)) {
+  toast("This browser has no location support.");
+  traceMap.ready.then(() => {
+    const button = document.querySelector<HTMLButtonElement>("button.maplibregl-ctrl-geolocate");
+    if (!button) return;
+    button.disabled = true;
+    button.title = "Location not available";
+    button.setAttribute("aria-label", button.title);
+  });
+}
+
 function esc(s: string) {
   return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }

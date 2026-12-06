@@ -32,6 +32,12 @@ To edit a saved trace, click it in the list. In the editor, you can do these thi
 - Right-click a point to delete it. You can also click the point and press Delete.
 - Press Ctrl+Z or Cmd+Z to undo.
 
+To center the map on where you are, click the location button under the zoom buttons. The map moves to your position
+once and shows a dot there. It does not follow you, and it does not add a point to a trace. This needs the location
+permission in your browser. Browsers allow geolocation only on HTTPS or on `localhost`, so the button does not work on
+a plain `http://` address of another host. If you block location, or the browser has no geolocation, the button turns
+off and the app shows a short message.
+
 The panel shows distance in feet below 0.1 mile, and in miles above that. Meters or kilometers show below in small text.
 Area shows in acres.
 
@@ -115,7 +121,8 @@ The unit tests compare the math against fixed values from sources outside this c
 its source: the GeographicLib documentation, the WGS84 definition, or a one-time PostGIS query.
 
 The Playwright tests block the satellite tiles. They click by pixel on the map and read the numbers in the side panel,
-so they pass offline. They delete the traces that they make.
+so they pass offline. They delete the traces that they make. The location tests set a fixed position and a
+fixed permission state, so they need no real GPS.
 
 ## Project layout
 

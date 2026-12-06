@@ -1,6 +1,7 @@
 import type { LngLat, Path } from "@map-trace/geo";
 import {
   type GeoJSONSource,
+  GeolocateControl,
   Map as MapLibreMap,
   Marker,
   NavigationControl,
@@ -60,6 +61,7 @@ const emptyFc = (): FeatureCollection => ({ type: "FeatureCollection", features:
 export class TraceMap {
   readonly map: MapLibreMap;
   readonly ready: Promise<void>;
+  readonly locate: GeolocateControl;
   private markers: Marker[] = [];
   private preview: LngLat | null = null;
   private lastPaths: Path[] = [];
@@ -83,6 +85,13 @@ export class TraceMap {
     });
     this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
     this.map.addControl(new ScaleControl({ unit: "imperial" }), "bottom-right");
+
+    // One-shot: centers once and shows a dot. No tracking, so it never feeds the trace editor.
+    this.locate = new GeolocateControl({
+      positionOptions: { enableHighAccuracy: true },
+      trackUserLocation: false,
+    });
+    this.map.addControl(this.locate, "top-right");
 
     this.ready = new Promise((resolve) => {
       this.map.on("load", () => {
