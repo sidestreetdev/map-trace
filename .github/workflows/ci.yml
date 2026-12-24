@@ -22,8 +22,9 @@ jobs:
         with:
           node-version: 24 # matches the Dockerfiles
           cache: npm
-      - run: npm ci
-      - run: npm run lint
-      - run: npm test
+      # The same make targets a developer runs locally.
+      - run: make install
+      - run: make lint
+      - run: make test
   # API (PostGIS) and Playwright tests need the compose stack. Add a second job with
   # `make test-api` and `make e2e` once the unit job is green.

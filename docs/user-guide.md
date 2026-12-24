@@ -1,4 +1,4 @@
-# Using map-trace
+# map-trace user guide
 
 How to draw, show, group, sort and divide traces. Back to the [README](../README.md).
 

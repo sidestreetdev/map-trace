@@ -22,7 +22,7 @@ To use another port, run `make up WEB_PORT=9000`. Run `make help` to see every t
 
 ## Learn more
 
-- [Using map-trace](docs/using.md): drawing, selecting, groups, sorting, and sections.
+- [User guide](docs/user-guide.md): drawing, selecting, groups, sorting, and sections.
 - [Rules for rings and sections](docs/rules.md): when a trace counts as closed, and what dividers may do.
 - [Design choices](docs/design.md): the map, the math, and the stack.
 - [API and configuration](docs/api.md): endpoints and environment variables.
