@@ -357,7 +357,6 @@ button.link {
   margin: 4px 0 0;
   color: var(--muted);
   font-size: 14px;
-  text-transform: uppercase;
 }
 .traces .drop-over {
   border-color: var(--accent);
