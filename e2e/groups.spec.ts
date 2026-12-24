@@ -173,3 +173,20 @@ test("rename a group, drag a trace out of it, and delete it without deleting its
   const groups: { name: string }[] = await (await page.request.get("/api/groups")).json();
   expect(groups.map((x) => x.name)).not.toContain(newName);
 });
+
+test("a long group name does not widen the row menus", async ({ page }) => {
+  const stamp = Date.now();
+  const trace = await makeTrace(page, `Menu ${stamp}`, -93.64);
+  const name = `${PREFIX} Fences to repair before the spring calving season starts ${stamp}`;
+  expect((await page.request.post("/api/groups", { data: { name } })).status()).toBe(201);
+
+  await page.goto("/");
+  const traceMenu = row(page, trace.id).getByTestId("trace-menu");
+  await expect(traceMenu.getByRole("option", { name: `Move to ${name}` })).toBeAttached();
+  const traceMenuBox = await traceMenu.boundingBox();
+  const groupMenuBox = await groupByName(page, name).getByTestId("group-menu").boundingBox();
+
+  expect(traceMenuBox?.width).toBe(groupMenuBox?.width);
+  expect(traceMenuBox?.width).toBeGreaterThanOrEqual(24);
+  expect(traceMenuBox?.width).toBeLessThanOrEqual(44);
+});
