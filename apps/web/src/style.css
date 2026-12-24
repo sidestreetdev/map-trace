@@ -548,7 +548,8 @@ button.link {
   border-radius: 4px;
   background: rgb(17 24 39 / 0.8);
   color: #fff;
-  font-size: 14px;
+  /* Smaller than the kit scale, so that labels of neighbor sections do not overlap as soon. */
+  font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
 }
