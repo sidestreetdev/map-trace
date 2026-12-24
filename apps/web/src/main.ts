@@ -456,7 +456,7 @@ async function showList(error?: string) {
         <button data-testid="new-group">New group</button>
         <button class="primary" data-testid="new-trace">New trace</button>
       </div></header>
-    <p class="muted" data-testid="selection-totals" hidden></p>
+    <p class="muted measurement" data-testid="selection-totals" hidden></p>
     <div class="row">
       <button data-testid="fit-selection" disabled>Fit to selection</button>
       <button data-testid="select-all" disabled>Select all</button>
@@ -1342,7 +1342,11 @@ function renderSections(e: EditState) {
   }
   traceMap.setLabels(
     LabelSet.Edit,
-    e.live.map((s) => ({ text: `${s.section.name} · ${formatAcres(s.areaAcres)}`, at: s.section.anchor })),
+    e.live.map((s) => ({
+      text: s.section.name,
+      measurement: formatAcres(s.areaAcres),
+      at: s.section.anchor,
+    })),
   );
 }
 

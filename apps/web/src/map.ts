@@ -135,6 +135,8 @@ export interface ShownSection {
 
 export interface MapLabel {
   text: string;
+  /** Shows after the text, in the font for numbers. */
+  measurement?: string;
   at: LngLat;
 }
 
@@ -353,6 +355,12 @@ export class TraceMap {
         el.className = "section-label";
         el.dataset.testid = "section-label";
         el.textContent = l.text;
+        if (l.measurement) {
+          const measurement = document.createElement("span");
+          measurement.className = "measurement";
+          measurement.textContent = l.measurement;
+          el.append(" · ", measurement);
+        }
         return new Marker({ element: el }).setLngLat(l.at).addTo(this.map);
       }),
     );
