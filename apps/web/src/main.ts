@@ -64,6 +64,7 @@ import {
   sortHasDirection,
   sortTraces,
 } from "./sort.ts";
+import "./side-street.css";
 import "./style.css";
 
 // A second click this close to the last point ends the path (this is how double-click works).

@@ -1,13 +1,26 @@
 :root {
-  --bg: #0f172a;
-  --panel: #111827;
-  --text: #e5e7eb;
-  --muted: #9ca3af;
-  --accent: #facc15;
-  --danger: #ef4444;
-  --ok: #22c55e;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  color-scheme: dark;
+  --bg: var(--ss-bg);
+  --surface: var(--ss-surface);
+  --surface-hover: color-mix(in srgb, var(--ss-surface) 88%, var(--ss-text));
+  --text: var(--ss-text);
+  /* Only for text on --bg. On --surface in dark mode, muted text is 3.68:1 and accent text is 3.70:1. */
+  --muted: var(--ss-muted);
+  --border: var(--ss-border);
+  --accent: var(--ss-accent-text);
+  /* The dark mode red and green are too light to read on paper, so light mode has darker shades. */
+  --danger: #a31616;
+  --danger-text: #a31616;
+  --ok: #166534;
+  /* Handles sit on satellite imagery, so they do not follow the kit or the mode. */
+  --map-selected: #facc15;
+  --map-closable: #22c55e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --danger: #ef4444;
+    --danger-text: #fca5a5;
+    --ok: #22c55e;
+  }
 }
 * {
   box-sizing: border-box;
@@ -27,8 +40,8 @@ body {
   flex: none;
   padding: 16px;
   overflow-y: auto;
-  background: var(--panel);
-  border-right: 1px solid #1f2937;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -52,8 +65,8 @@ button {
   padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
-  border: 1px solid #374151;
-  background: #1f2937;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
 }
 #panel button:disabled {
@@ -61,23 +74,35 @@ button {
   cursor: default;
 }
 #panel button:hover:not(:disabled) {
-  background: #273449;
+  background: var(--surface-hover);
 }
 button.primary {
-  background: var(--accent);
-  color: #111827;
+  background: var(--ss-accent);
+  color: var(--ss-on-accent);
+  /* The denim fill is 2.80:1 on the dark background. This border is 4.62:1. */
   border-color: var(--accent);
   font-weight: 600;
 }
+#panel button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ss-accent) 88%, var(--ss-ink));
+}
+#panel :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 button.danger {
   border-color: var(--danger);
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 button.link {
   background: none;
   border: none;
   padding: 0;
-  color: var(--muted);
+  color: var(--accent);
+}
+#panel button.link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
 }
 .row {
   display: flex;
@@ -99,8 +124,8 @@ button.link {
   font-size: 15px;
   padding: 8px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #0b1220;
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 .stats {
@@ -109,7 +134,7 @@ button.link {
   gap: 8px;
 }
 .stats > div {
-  background: #0b1220;
+  background: var(--surface);
   border-radius: 8px;
   padding: 10px;
   display: flex;
@@ -120,14 +145,12 @@ button.link {
 }
 .stats .label {
   font-size: 12px;
-  color: var(--muted);
 }
 .stats strong {
   font-size: 20px;
 }
 .stats .secondary {
   font-size: 12px;
-  color: var(--muted);
 }
 .status {
   margin: 0;
@@ -137,7 +160,7 @@ button.link {
   color: var(--ok);
 }
 .status[data-kind="self-intersecting"] {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .hint,
 .muted {
@@ -153,7 +176,7 @@ button.link {
 }
 .error {
   margin: 0;
-  color: #fca5a5;
+  color: var(--danger-text);
   font-size: 13px;
 }
 .notice:empty,
@@ -185,11 +208,11 @@ button.link {
   gap: 8px;
   padding-left: 8px;
   border-radius: 8px;
-  background: #0b1220;
+  background: var(--surface);
   cursor: grab;
 }
 .traces li[data-id]:hover {
-  background: #172036;
+  background: var(--surface-hover);
 }
 .traces input[type="checkbox"] {
   width: 16px;
@@ -203,7 +226,7 @@ button.link {
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 2px solid #374151;
+  border: 2px solid var(--border);
   border-radius: 50%;
   background: none;
   cursor: pointer;
@@ -230,7 +253,6 @@ button.link {
   text-decoration: none;
 }
 .traces .meta {
-  color: var(--muted);
   font-size: 13px;
 }
 /* The global .traces display: flex would override the hidden attribute of a collapsed group. */
@@ -243,8 +265,8 @@ button.link {
   padding: 2px 4px;
   margin-right: 6px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #1f2937;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
   cursor: pointer;
 }
@@ -262,7 +284,7 @@ button.link {
   gap: 8px;
   padding: 6px 0 6px 4px;
   border-radius: 8px;
-  background: #18223a;
+  background: var(--surface);
 }
 .traces .group-row .name {
   flex: 1;
@@ -275,15 +297,15 @@ button.link {
   font: inherit;
   padding: 2px 6px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #0b1220;
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 .traces .group-row .toggle {
   padding: 0 4px;
   border: none;
   background: none;
-  color: var(--muted);
+  color: var(--text);
 }
 .traces .members {
   padding-left: 20px;
@@ -299,7 +321,10 @@ button.link {
 }
 .traces .drop-over {
   border-color: var(--accent);
-  background: #facc1514;
+  background: var(--surface);
+}
+.traces .drop-over :is(.heading, .muted) {
+  color: var(--text);
 }
 
 .vertex {
@@ -315,12 +340,12 @@ button.link {
   background: #fde68a;
 }
 .vertex.selected {
-  background: var(--accent);
+  background: var(--map-selected);
 }
 .vertex.closable {
   width: 18px;
   height: 18px;
-  background: var(--ok);
+  background: var(--map-closable);
   box-shadow: 0 0 0 3px #22c55e66;
   cursor: pointer;
 }
@@ -349,7 +374,7 @@ button.link {
     width: 100%;
     max-height: 45%;
     border-right: none;
-    border-top: 1px solid #1f2937;
+    border-top: 1px solid var(--border);
   }
 }
 
@@ -362,7 +387,7 @@ button.link {
   max-width: 360px;
   padding: 8px 14px;
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--bg);
   border: 1px solid var(--danger);
   color: var(--text);
   font-size: 13px;
@@ -406,8 +431,8 @@ button.link {
   font: inherit;
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #1f2937;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
   cursor: pointer;
 }
@@ -416,7 +441,7 @@ button.link {
   padding: 4px 2px;
   border: none;
   background: none;
-  color: var(--muted);
+  color: var(--text);
   cursor: grab;
   letter-spacing: -3px;
 }
@@ -430,7 +455,7 @@ button.link {
   padding: 0 4px;
   border: none;
   background: none;
-  color: var(--muted);
+  color: var(--text);
 }
 .traces .sections {
   flex-basis: 100%;
@@ -473,8 +498,8 @@ button.link {
   font: inherit;
   padding: 2px 4px;
   border-radius: 4px;
-  border: 1px solid #374151;
-  background: #0b1220;
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 .section-label {
