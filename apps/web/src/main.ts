@@ -64,6 +64,7 @@ import {
   sortHasDirection,
   sortTraces,
 } from "./sort.ts";
+import "./side-street.css";
 import "./style.css";
 
 // A second click this close to the last point ends the path (this is how double-click works).
@@ -96,7 +97,7 @@ interface EditState {
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-const panel = $<HTMLElement>("#panel");
+const panel = $<HTMLElement>("#panel-content");
 
 let edit: EditState | null = null;
 
@@ -264,13 +265,15 @@ function toast(message: string) {
 traceMap.locate.on("error", (e: unknown) => {
   const code = (e as GeolocationPositionError).code;
   toast(
-    code === 1 ? "Location is blocked. Allow it in the browser settings." : "Could not get your location.",
+    code === 1
+      ? "Location is blocked. Allow it in the browser settings."
+      : "Could not get your location. Try again.",
   );
 });
 // MapLibre checks the Permissions API first, so it leaves the button on in a browser that has
 // that API but no geolocation. It also fires no error event, so set the state and message here.
 if (!("geolocation" in navigator)) {
-  toast("This browser has no location support.");
+  toast("This browser has no location support. Move the map to find your place.");
   traceMap.ready.then(() => {
     const button = document.querySelector<HTMLButtonElement>("button.maplibregl-ctrl-geolocate");
     if (!button) return;
@@ -384,7 +387,7 @@ async function showSelection(fit: boolean) {
     if (summaries.length === 0 && selected.size > 0) setSummaries(await api.list());
     await loadSelectedPaths();
   } catch (err) {
-    listError(`Could not load a selected trace: ${(err as Error).message}`);
+    listError(failureMessage("Could not load a selected trace", err));
   }
   drawSelection();
   if (fit) fitSelection();
@@ -415,7 +418,7 @@ async function route() {
       traceMap.fitTo(t.paths);
       showSelection(false);
     } catch (err) {
-      showList(`Could not open the trace: ${(err as Error).message}`);
+      showList(failureMessage("Could not open the trace", err));
     }
   } else {
     showList();
@@ -438,6 +441,12 @@ window.addEventListener("hashchange", () => {
 
 // ---------- List view ----------
 
+/** Says what failed, why, and what to do next. */
+function failureMessage(failure: string, err: unknown, nextStep = "Try again."): string {
+  const reason = (err as Error).message.replace(/\.$/, "");
+  return `${failure}: ${reason}. ${nextStep}`;
+}
+
 function listError(message: string) {
   const el = panel.querySelector<HTMLElement>("[data-testid=list-error]");
   if (el) el.textContent = message;
@@ -455,7 +464,7 @@ async function showList(error?: string) {
         <button data-testid="new-group">New group</button>
         <button class="primary" data-testid="new-trace">New trace</button>
       </div></header>
-    <p class="muted" data-testid="selection-totals" hidden></p>
+    <p class="muted measurement" data-testid="selection-totals" hidden></p>
     <div class="row">
       <button data-testid="fit-selection" disabled>Fit to selection</button>
       <button data-testid="select-all" disabled>Select all</button>
@@ -493,7 +502,7 @@ async function showList(error?: string) {
     [traces, groupList] = await Promise.all([api.list(), api.groups()]);
   } catch (err) {
     $("[data-testid=trace-list]").innerHTML =
-      `<li class="error">Could not load traces: ${esc((err as Error).message)}</li>`;
+      `<li class="error">${esc(failureMessage("Could not load traces", err, "Reload the page to try again."))}</li>`;
     return;
   }
   const list = panel.querySelector<HTMLElement>("[data-testid=trace-list]");
@@ -546,7 +555,7 @@ async function updateTotals() {
   } catch (err) {
     if (request !== totalsRequest) return;
     line.hidden = true;
-    listError(`Could not load the totals: ${(err as Error).message}`);
+    listError(failureMessage("Could not load the totals", err));
   }
 }
 
@@ -643,7 +652,7 @@ async function onListChange(e: Event) {
     trace.color = saved.color;
   } catch (err) {
     input.value = trace.color;
-    listError(`Could not save the color: ${(err as Error).message}`);
+    listError(failureMessage("Could not save the color", err));
   }
   drawSelection();
 }
@@ -819,7 +828,7 @@ async function newGroup() {
     saveIds(GROUPS_OPEN_KEY, openGroups);
     startRename(g.id);
   } catch (err) {
-    listError(`Could not create the group: ${(err as Error).message}`);
+    listError(failureMessage("Could not create the group", err));
   }
 }
 
@@ -843,7 +852,7 @@ function startRename(id: string) {
         group.name = (await api.renameGroup(id, name)).name;
         sortGroups();
       } catch (err) {
-        listError(`Could not rename the group: ${(err as Error).message}`);
+        listError(failureMessage("Could not rename the group", err));
       }
     }
     renamingGroup = null;
@@ -861,7 +870,7 @@ async function removeGroup(id: string) {
   try {
     await api.removeGroup(id);
   } catch (err) {
-    listError(`Could not delete the group: ${(err as Error).message}`);
+    listError(failureMessage("Could not delete the group", err));
     return;
   }
   groups = groups.filter((g) => g.id !== id);
@@ -933,7 +942,7 @@ async function moveTrace(trace: TraceSummary, groupId: string | null) {
   } catch (err) {
     trace.groupId = before;
     renderList();
-    listError(`Could not move the trace: ${(err as Error).message}`);
+    listError(failureMessage("Could not move the trace", err));
   }
 }
 
@@ -1076,7 +1085,7 @@ function saveCustomOrder(move: { ids: string[]; trace: TraceSummary; groupId: st
       if (groupChanged) await api.setGroup(trace.id, groupId);
       await api.reorder(ids);
     } catch (err) {
-      if (!edit) showList(`Could not save the order: ${(err as Error).message}`);
+      if (!edit) showList(failureMessage("Could not save the order", err));
     }
   });
 }
@@ -1341,7 +1350,11 @@ function renderSections(e: EditState) {
   }
   traceMap.setLabels(
     LabelSet.Edit,
-    e.live.map((s) => ({ text: `${s.section.name} · ${formatAcres(s.areaAcres)}`, at: s.section.anchor })),
+    e.live.map((s) => ({
+      text: s.section.name,
+      measurement: formatAcres(s.areaAcres),
+      at: s.section.anchor,
+    })),
   );
 }
 

@@ -1,12 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-accent="denim">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Map Trace</title>
+    <title>map-trace</title>
+    <meta name="description" content="Trace lines on a satellite map and see their length and area." />
+    <link rel="icon" href="/favicon.ico" sizes="32x32" />
+    <link rel="icon" href="/favicon-light.svg" type="image/svg+xml" media="(prefers-color-scheme: light)" />
+    <link rel="icon" href="/favicon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   </head>
   <body>
-    <aside id="panel"><p class="muted">Loading map…</p></aside>
+    <aside id="panel">
+      <div id="panel-content"><p class="muted">Loading map…</p></div>
+      <footer class="ss-footer">
+        <img src="/side-street-footer.svg" alt="" width="121" height="80" />
+        <p>A Side Street project</p>
+      </footer>
+    </aside>
     <main id="map"></main>
     <div id="toast" role="status"></div>
     <script type="module" src="/src/main.ts"></script>

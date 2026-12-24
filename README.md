@@ -1,5 +1,10 @@
 # map-trace
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" alt="map-trace street sign" height="200">
+</picture>
+
 map-trace is a web app to trace lines on a satellite map. A trace is a set of line segments. The app stores the total
 distance of every trace. If the segments of a trace form one closed ring, the app also stores the area in acres. You
 can divide a closed ring into sections with divider lines, for example a property into fields. A shared fence then
@@ -246,6 +251,9 @@ is the group of its trace.
   (road names hold to about zoom 19) join the overlay under the same toggle.
 - Web: Vite and plain TypeScript, served by nginx. The UI is one map and one panel, so a UI framework adds weight
   with no benefit. nginx also sends `/api` to the API, so the browser sees one origin.
+- Look: the Side Street kit gives the colors, the fonts, and the signpost. The panel follows the light or dark mode of
+  your system. The colors of the traces and the map handles stay the same in both modes. `apps/web/src/side-street.css`
+  is a copy from the kit, so do not edit it here.
 - Math: GeographicLib (`geographiclib-geodesic`) in `packages/geo`. It gives geodesic distance and area on the WGS84
   ellipsoid. The browser and the API run the same code.
 - API: Node.js, Fastify, and `pg`. It is a small JSON API with request schema validation.
@@ -343,3 +351,9 @@ apps/web       map UI, editor state, nginx configuration
 db             PostGIS database image
 e2e            Playwright tests
 ```
+
+---
+
+<img src="apps/web/public/side-street-footer.svg" alt="" height="80">
+
+A Side Street project

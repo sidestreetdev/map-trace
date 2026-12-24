@@ -1,13 +1,44 @@
+/* %5B and %5D are the square brackets in the file names. */
+@font-face {
+  font-family: "Overpass";
+  src: url("/fonts/Overpass%5Bwght%5D.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  /* No middle dot (U+B7): the Overpass one leaves no room for the space after it, so the next font draws it. */
+  unicode-range: U+0-B6, U+B8-10FFFF;
+}
+@font-face {
+  font-family: "Overpass Mono";
+  src: url("/fonts/OverpassMono%5Bwght%5D.ttf") format("truetype");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
 :root {
-  --bg: #0f172a;
-  --panel: #111827;
-  --text: #e5e7eb;
-  --muted: #9ca3af;
-  --accent: #facc15;
-  --danger: #ef4444;
-  --ok: #22c55e;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  color-scheme: dark;
+  --bg: var(--ss-bg);
+  --surface: var(--ss-surface);
+  --surface-hover: color-mix(in srgb, var(--ss-surface) 88%, var(--ss-text));
+  --text: var(--ss-text);
+  /* Only for text on --bg. On --surface in dark mode, muted text is 3.68:1 and accent text is 3.70:1. */
+  --muted: var(--ss-muted);
+  --border: var(--ss-border);
+  --accent: var(--ss-accent-text);
+  /* The dark mode red and green are too light to read on paper, so light mode has darker shades. */
+  --danger: #a31616;
+  --danger-text: #a31616;
+  --ok: #166534;
+  /* Handles sit on satellite imagery, so they do not follow the kit or the mode. */
+  --map-selected: #facc15;
+  --map-closable: #22c55e;
+  font-family: var(--ss-font-sans);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --danger: #ef4444;
+    --danger-text: #fca5a5;
+    --ok: #22c55e;
+  }
 }
 * {
   box-sizing: border-box;
@@ -27,18 +58,40 @@ body {
   flex: none;
   padding: 16px;
   overflow-y: auto;
-  background: var(--panel);
-  border-right: 1px solid #1f2937;
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+}
+#panel,
+#panel-content {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+/* The footer scrolls with the content. In a short panel, it sits at the bottom. */
+.ss-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 14px;
+}
+.ss-footer p {
+  margin: 0;
+}
+.ss-footer img {
+  width: auto;
+  height: 80px;
 }
 #map {
   flex: 1;
   height: 100%;
 }
 h1 {
-  font-size: 18px;
+  font-size: 20px;
+  font-weight: 800;
   margin: 0;
 }
 .bar {
@@ -52,8 +105,8 @@ button {
   padding: 6px 12px;
   border-radius: 6px;
   cursor: pointer;
-  border: 1px solid #374151;
-  background: #1f2937;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
 }
 #panel button:disabled {
@@ -61,23 +114,35 @@ button {
   cursor: default;
 }
 #panel button:hover:not(:disabled) {
-  background: #273449;
+  background: var(--surface-hover);
 }
 button.primary {
-  background: var(--accent);
-  color: #111827;
+  background: var(--ss-accent);
+  color: var(--ss-on-accent);
+  /* The denim fill is 2.80:1 on the dark background. This border is 4.62:1. */
   border-color: var(--accent);
   font-weight: 600;
 }
+#panel button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ss-accent) 88%, var(--ss-ink));
+}
+#panel :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 button.danger {
   border-color: var(--danger);
-  color: #fca5a5;
+  color: var(--danger-text);
 }
 button.link {
   background: none;
   border: none;
   padding: 0;
-  color: var(--muted);
+  color: var(--accent);
+}
+#panel button.link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
 }
 .row {
   display: flex;
@@ -92,15 +157,15 @@ button.link {
   flex-direction: column;
   gap: 4px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 .field input {
   font: inherit;
-  font-size: 15px;
+  font-size: 16px;
   padding: 8px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #0b1220;
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 .stats {
@@ -109,7 +174,7 @@ button.link {
   gap: 8px;
 }
 .stats > div {
-  background: #0b1220;
+  background: var(--surface);
   border-radius: 8px;
   padding: 10px;
   display: flex;
@@ -119,15 +184,13 @@ button.link {
   display: none;
 }
 .stats .label {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 14px;
 }
 .stats strong {
   font-size: 20px;
 }
 .stats .secondary {
-  font-size: 12px;
-  color: var(--muted);
+  font-size: 14px;
 }
 .status {
   margin: 0;
@@ -137,24 +200,24 @@ button.link {
   color: var(--ok);
 }
 .status[data-kind="self-intersecting"] {
-  color: var(--danger);
+  color: var(--danger-text);
 }
 .hint,
 .muted {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 .notice {
   margin: 0;
   color: var(--accent);
-  font-size: 13px;
+  font-size: 14px;
   min-height: 0;
 }
 .error {
   margin: 0;
-  color: #fca5a5;
-  font-size: 13px;
+  color: var(--danger-text);
+  font-size: 14px;
 }
 .notice:empty,
 .error:empty {
@@ -185,11 +248,11 @@ button.link {
   gap: 8px;
   padding-left: 8px;
   border-radius: 8px;
-  background: #0b1220;
+  background: var(--surface);
   cursor: grab;
 }
 .traces li[data-id]:hover {
-  background: #172036;
+  background: var(--surface-hover);
 }
 .traces input[type="checkbox"] {
   width: 16px;
@@ -203,7 +266,7 @@ button.link {
   width: 22px;
   height: 22px;
   padding: 0;
-  border: 2px solid #374151;
+  border: 2px solid var(--border);
   border-radius: 50%;
   background: none;
   cursor: pointer;
@@ -230,8 +293,7 @@ button.link {
   text-decoration: none;
 }
 .traces .meta {
-  color: var(--muted);
-  font-size: 13px;
+  font-size: 14px;
 }
 /* The global .traces display: flex would override the hidden attribute of a collapsed group. */
 .traces[hidden] {
@@ -243,8 +305,8 @@ button.link {
   padding: 2px 4px;
   margin-right: 6px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #1f2937;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
   cursor: pointer;
 }
@@ -262,7 +324,7 @@ button.link {
   gap: 8px;
   padding: 6px 0 6px 4px;
   border-radius: 8px;
-  background: #18223a;
+  background: var(--surface);
 }
 .traces .group-row .name {
   flex: 1;
@@ -275,15 +337,15 @@ button.link {
   font: inherit;
   padding: 2px 6px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #0b1220;
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 .traces .group-row .toggle {
   padding: 0 4px;
   border: none;
   background: none;
-  color: var(--muted);
+  color: var(--text);
 }
 .traces .members {
   padding-left: 20px;
@@ -294,12 +356,14 @@ button.link {
 .traces .heading {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 12px;
-  text-transform: uppercase;
+  font-size: 14px;
 }
 .traces .drop-over {
   border-color: var(--accent);
-  background: #facc1514;
+  background: var(--surface);
+}
+.traces .drop-over :is(.heading, .muted) {
+  color: var(--text);
 }
 
 .vertex {
@@ -315,12 +379,12 @@ button.link {
   background: #fde68a;
 }
 .vertex.selected {
-  background: var(--accent);
+  background: var(--map-selected);
 }
 .vertex.closable {
   width: 18px;
   height: 18px;
-  background: var(--ok);
+  background: var(--map-closable);
   box-shadow: 0 0 0 3px #22c55e66;
   cursor: pointer;
 }
@@ -349,7 +413,7 @@ button.link {
     width: 100%;
     max-height: 45%;
     border-right: none;
-    border-top: 1px solid #1f2937;
+    border-top: 1px solid var(--border);
   }
 }
 
@@ -362,10 +426,10 @@ button.link {
   max-width: 360px;
   padding: 8px 14px;
   border-radius: 8px;
-  background: var(--panel);
+  background: var(--bg);
   border: 1px solid var(--danger);
   color: var(--text);
-  font-size: 13px;
+  font-size: 14px;
   pointer-events: none;
 }
 #toast:empty {
@@ -406,8 +470,8 @@ button.link {
   font: inherit;
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px solid #374151;
-  background: #1f2937;
+  border: 1px solid var(--border);
+  background: var(--surface);
   color: var(--text);
   cursor: pointer;
 }
@@ -416,7 +480,7 @@ button.link {
   padding: 4px 2px;
   border: none;
   background: none;
-  color: var(--muted);
+  color: var(--text);
   cursor: grab;
   letter-spacing: -3px;
 }
@@ -430,7 +494,7 @@ button.link {
   padding: 0 4px;
   border: none;
   background: none;
-  color: var(--muted);
+  color: var(--text);
 }
 .traces .sections {
   flex-basis: 100%;
@@ -450,6 +514,7 @@ button.link {
 }
 .sections-box h2 {
   font-size: 14px;
+  font-weight: 800;
   margin: 0 0 6px;
 }
 .sections-box[hidden] {
@@ -458,23 +523,24 @@ button.link {
 .sections-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: 14px;
 }
 .sections-table th {
   text-align: left;
   color: var(--muted);
-  font-weight: 500;
+  font-weight: 600;
 }
 .sections-table td {
-  padding: 2px 4px 2px 0;
+  padding: 2px 8px 2px 0;
+  white-space: nowrap;
 }
 .sections-table input {
   width: 100%;
   font: inherit;
   padding: 2px 4px;
   border-radius: 4px;
-  border: 1px solid #374151;
-  background: #0b1220;
+  border: 1px solid var(--border);
+  background: var(--bg);
   color: var(--text);
 }
 .section-label {
@@ -482,10 +548,26 @@ button.link {
   border-radius: 4px;
   background: rgb(17 24 39 / 0.8);
   color: #fff;
+  /* Smaller than the kit scale, so that labels of neighbor sections do not overlap as soon. */
   font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
 }
 .traces li[data-id]:has(> .sections) {
   flex-wrap: wrap;
+}
+.measurement,
+.stats strong,
+.stats .secondary,
+.traces .meta,
+.sections-table td,
+.maplibregl-ctrl-scale {
+  font-family: var(--ss-font-mono);
+}
+.sections-table input {
+  font-family: var(--ss-font-sans);
+}
+/* MapLibre sets Helvetica on its container. */
+.maplibregl-map {
+  font-family: var(--ss-font-sans);
 }
