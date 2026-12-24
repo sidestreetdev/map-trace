@@ -97,7 +97,7 @@ interface EditState {
 }
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-const panel = $<HTMLElement>("#panel");
+const panel = $<HTMLElement>("#panel-content");
 
 let edit: EditState | null = null;
 

@@ -58,9 +58,30 @@ body {
   overflow-y: auto;
   background: var(--bg);
   border-right: 1px solid var(--border);
+}
+#panel,
+#panel-content {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+/* The footer scrolls with the content. In a short panel, it sits at the bottom. */
+.ss-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 14px;
+}
+.ss-footer p {
+  margin: 0;
+}
+.ss-footer img {
+  width: auto;
+  height: 80px;
 }
 #map {
   flex: 1;
