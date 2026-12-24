@@ -301,14 +301,28 @@ button.link {
 }
 .traces select.menu {
   flex: none;
+  /* A native select is as wide as its longest option, which here is a group name. */
+  appearance: none;
+  width: 28px;
+  height: 28px;
   font: inherit;
-  padding: 2px 4px;
+  padding: 0;
+  text-align: center;
+  text-align-last: center;
   margin-right: 6px;
   border-radius: 6px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
+}
+@media (pointer: coarse) {
+  .traces select.menu {
+    width: 44px;
+    height: 40px;
+    /* Fills the padding of the group row, so the row does not get taller. */
+    margin-block: -6px;
+  }
 }
 .traces .group,
 .traces .ungrouped {
