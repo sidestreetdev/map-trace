@@ -111,7 +111,7 @@ function allDividersReachRing(ring: Path, dividers: Path[]): boolean {
 
 /**
  * The first rule that the dividers break, or null if they are valid. `ring` is null when the trace is not one closed
- * ring. See "Divide a trace into sections" in the README.
+ * ring. See "Divide a trace into sections" in docs/user-guide.md.
  */
 export function findDividerProblem(ring: Path | null, dividers: Path[]): DividerProblem | null {
   if (dividers.length === 0) return null;
