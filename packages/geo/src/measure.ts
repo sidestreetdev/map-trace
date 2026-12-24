@@ -29,7 +29,7 @@ export function traceDistanceM(paths: Path[]): number {
 export const samePoint = (a: LngLat, b: LngLat) => a[0] === b[0] && a[1] === b[1];
 
 /**
- * Rules 1-3 of the closed-ring rule (see README): exactly one path, at least
+ * Rules 1-3 of the closed-ring rule (see docs/rules.md): exactly one path, at least
  * 3 distinct corners, and the last point equals the first point exactly.
  */
 export function isRing(paths: Path[]): boolean {

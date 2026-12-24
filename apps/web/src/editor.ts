@@ -13,7 +13,7 @@ export interface Draft {
   paths: Path[];
   /** Index of the path that map clicks extend, or null when no path is in progress. */
   active: number | null;
-  /** Open lines inside the ring that cut it into sections. See "Divide a trace into sections" in the README. */
+  /** Open lines inside the ring that cut it into sections. See "Divide a trace into sections" in docs/using.md. */
   dividers: Path[];
   /** Index of the divider that map clicks extend, or null when no divider is in progress. */
   activeDivider: number | null;
