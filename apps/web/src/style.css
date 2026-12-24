@@ -192,6 +192,8 @@ button.link {
 }
 .status {
   margin: 0;
+  /* Overpass kerning removes the space after the middle dot. */
+  font-kerning: none;
   font-weight: 600;
 }
 .status[data-kind="closed"] {
@@ -530,7 +532,8 @@ button.link {
   font-weight: 600;
 }
 .sections-table td {
-  padding: 2px 4px 2px 0;
+  padding: 2px 8px 2px 0;
+  white-space: nowrap;
 }
 .sections-table input {
   width: 100%;

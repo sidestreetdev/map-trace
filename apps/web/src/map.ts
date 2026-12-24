@@ -358,8 +358,8 @@ export class TraceMap {
         if (l.measurement) {
           const measurement = document.createElement("span");
           measurement.className = "measurement";
-          measurement.textContent = l.measurement;
-          el.append(" · ", measurement);
+          measurement.textContent = ` · ${l.measurement}`;
+          el.append(measurement);
         }
         return new Marker({ element: el }).setLngLat(l.at).addTo(this.map);
       }),
