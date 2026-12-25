@@ -1,0 +1,17 @@
+name: PR check
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+# An edit makes the check of the old title and description out of date.
+concurrency:
+  group: pr-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-check:
+    uses: dlstadther/.github/.github/workflows/pr-check.yml@main
