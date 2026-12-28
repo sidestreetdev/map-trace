@@ -16,8 +16,10 @@ make fmt         # format the source files and fix lint issues
 ```
 
 The first run builds the images and needs a network connection. Each later run builds again only what changed, so you
-never build an image yourself. After the first run, all targets except `test-api` and `e2e` work offline. These two build
-the images of the app, and that build asks the registry for the base images. The tests never use the traces that you save with `make up`.
+never build an image yourself. The tests never use the traces that you save with `make up`.
+
+After the first run, all targets except `test-api` and `e2e` work offline. These two build the images of the app, and
+that build asks the registry for the base images.
 
 If a Playwright test fails, its screenshot and trace are in `test-results/`.
 
