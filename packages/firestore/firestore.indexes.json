@@ -1,0 +1,9 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "traces", "fieldPath": "geometry", "indexes": [] },
+    { "collectionGroup": "traces", "fieldPath": "sections", "indexes": [] },
+    { "collectionGroup": "users", "fieldPath": "order", "indexes": [] },
+    { "collectionGroup": "users", "fieldPath": "groupOf", "indexes": [] }
+  ]
+}

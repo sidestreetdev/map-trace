@@ -1,4 +1,9 @@
 {
   "files": [],
-  "references": [{ "path": "packages/geo" }, { "path": "apps/api" }, { "path": "apps/web" }]
+  "references": [
+    { "path": "packages/geo" },
+    { "path": "packages/firestore" },
+    { "path": "apps/api" },
+    { "path": "apps/web" }
+  ]
 }
