@@ -4,5 +4,3 @@ dist/
 test-results/
 playwright-report/
 .env
-.emulator-data/
-*-debug.log

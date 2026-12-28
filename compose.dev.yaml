@@ -1,0 +1,47 @@
+# Development tools. Separate from compose.yaml, which holds the saved traces of the app.
+# COMPOSE_PROJECT_NAME changes the project name, for example to run two worktrees at the same time.
+name: map-trace-dev
+
+x-firebase: &firebase
+  image: ${COMPOSE_PROJECT_NAME}-firebase
+  build:
+    context: .
+    dockerfile: packages/firestore/Dockerfile
+  init: true
+
+services:
+  emulators:
+    <<: *firebase
+    command: /app/packages/firestore/start-emulators.sh
+    # The emulators save their data after SIGINT. The default grace period of 10 seconds can be too short.
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+    volumes:
+      - ./packages/firestore:/app/packages/firestore:ro
+      - emulator-data:/data
+    ports:
+      - "127.0.0.1:${AUTH_PORT:-9099}:9099"
+      - "127.0.0.1:${FIRESTORE_PORT:-8085}:8085"
+    # The image has no curl.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - Promise.all([9099,8085].map(p=>fetch('http://127.0.0.1:'+p))).then(r=>process.exit(r.every(x=>x.ok)?0:1),()=>process.exit(1))
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  test-rules:
+    <<: *firebase
+    profiles: [test]
+    command: /app/packages/firestore/test-rules.sh
+    network_mode: none
+    volumes:
+      - ./packages/firestore:/app/packages/firestore:ro
+      - ./vitest.config.ts:/app/vitest.config.ts:ro
+      - ./tsconfig.base.json:/app/tsconfig.base.json:ro
+
+volumes:
+  emulator-data:
