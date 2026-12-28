@@ -1,10 +1,10 @@
 import path from "node:path";
+import { PALETTE } from "@map-trace/core/color";
 import type { Path } from "@map-trace/geo";
 import type { FastifyInstance } from "fastify";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
-import { PALETTE } from "../src/color.ts";
 import { migrate } from "../src/migrate.ts";
 
 const url = process.env.TEST_DATABASE_URL;

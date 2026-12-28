@@ -8,6 +8,7 @@
     "dev": "tsx watch src/server.ts"
   },
   "dependencies": {
+    "@map-trace/core": "*",
     "@map-trace/geo": "*",
     "fastify": "^5.12.8",
     "pg": "^8.23.1"
