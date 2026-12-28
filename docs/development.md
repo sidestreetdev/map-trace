@@ -8,7 +8,7 @@ You need Node.js 22 or later on your computer to run the tests. First run `make 
 Playwright browser.
 
 ```sh
-make test      # unit tests: geo math, closed-ring rule, divider rules, editor, formats, sort
+make test      # unit tests: geo math, trace rules, sections, totals, stored form, editor, formats, sort
 make test-api  # API tests against PostGIS (starts the stack)
 make e2e       # Playwright tests in Chromium (starts the stack)
 make lint      # Biome and TypeScript checks
@@ -57,6 +57,7 @@ A client of these rules must do the following:
 ## Project layout
 
 ```
+packages/core       save checks, sections, selection totals, trace colors, Firestore document form (shared)
 packages/geo        geodesic math, closed-ring rule, divider rules, section faces, unit formats (shared)
 packages/firestore  security rules, rule tests, and emulators
 apps/api            Fastify API, SQL migrations, integration tests
