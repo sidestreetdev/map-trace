@@ -15,7 +15,27 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
-export const api = {
+/** The calls that the app makes to its trace store. A rejected promise has a message for the user. */
+export interface TraceApi {
+  list(): Promise<TraceSummary[]>;
+  get(id: string): Promise<Trace>;
+  create(trace: TraceInput): Promise<Trace>;
+  update(id: string, trace: TraceInput): Promise<Trace>;
+  setColor(id: string, color: string): Promise<TraceSummary>;
+  /** The ids can name traces and sections. An id that matches nothing is ignored. */
+  summarize(ids: string[]): Promise<SelectionSummary>;
+  /** Takes every trace id of the list, top first. */
+  reorder(ids: string[]): Promise<void>;
+  remove(id: string): Promise<void>;
+  setGroup(id: string, groupId: string | null): Promise<TraceSummary>;
+  groups(): Promise<TraceGroup[]>;
+  createGroup(name: string): Promise<TraceGroup>;
+  renameGroup(id: string, name: string): Promise<TraceGroup>;
+  /** The traces of the group stay, ungrouped. */
+  removeGroup(id: string): Promise<void>;
+}
+
+export const api: TraceApi = {
   list: () => call<TraceSummary[]>("GET", "/api/traces"),
   get: (id: string) => call<Trace>("GET", `/api/traces/${id}`),
   create: (trace: TraceInput) => call<Trace>("POST", "/api/traces", trace),
