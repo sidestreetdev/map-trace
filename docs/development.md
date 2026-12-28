@@ -10,6 +10,7 @@ You need only Docker with Docker Compose, and `make`. Node.js, Java, and the tes
 make test        # unit tests: geo math, trace rules, sections, totals, stored form, editor, formats, sort
 make test-api    # API tests against a temporary PostGIS
 make test-rules  # Firestore security rule tests, with their own emulator
+make test-store  # tests of the Firestore store with the real rules, against a temporary emulator
 make e2e         # Playwright tests in Chromium, against a temporary copy of the app
 make lint        # Biome and TypeScript checks
 make fmt         # format the source files and fix lint issues
@@ -82,6 +83,17 @@ A client of these rules must do the following:
 - Filter each trace query by `owner`, `managers`, `editors`, or `readers`. The rules reject a query for all traces.
 - Sort traces in the browser. No index exists for a filter together with a sort.
 - Write `order` and `groupOf` together, because the rules need both fields.
+
+## The Firestore store
+
+`createFirestoreApi` in `apps/web/src/firestore-api.ts` gives the same calls as the HTTP `api` object. The interface
+`TraceApi` in `apps/web/src/api.ts` names them. The app still uses the HTTP version.
+
+- If a different tab, device, or person saved the trace first, `update` fails with a `TraceConflictError`.
+- `skippedTraceIds()` gives the ids of the traces that the list leaves out because their stored data is bad.
+- Each `Error` has a message for the user.
+
+[Design choices](design.md#firestore-store) says when the store reads from Firestore again.
 
 ## Project layout
 
