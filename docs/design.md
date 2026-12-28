@@ -45,12 +45,12 @@ A person without access can store one access request, and only admins can list t
 
 Each trace has one owner and three lists of addresses:
 
-| Action | Reader | Editor | Manager | Owner |
-|---|---|---|---|---|
-| See the trace | Yes | Yes | Yes | Yes |
-| Edit the trace | No | Yes | Yes | Yes |
-| Change the readers, editors, and managers | No | No | Yes | Yes |
-| Delete the trace | No | No | No | Yes |
+| Action                                    | Reader | Editor | Manager | Owner |
+| ----------------------------------------- | ------ | ------ | ------- | ----- |
+| See the trace                             | Yes    | Yes    | Yes     | Yes   |
+| Edit the trace                            | No     | Yes    | Yes     | Yes   |
+| Change the readers, editors, and managers | No     | No     | Yes     | Yes   |
+| Delete the trace                          | No     | No     | No      | Yes   |
 
 Nobody can change the owner. An admin has no special access to traces. The order and the groups of traces are private to
 each person.
