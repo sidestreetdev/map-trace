@@ -16,7 +16,8 @@ make fmt         # format the source files and fix lint issues
 ```
 
 The first run builds the images and needs a network connection. Each later run builds again only what changed, so you
-never build an image yourself. The tests never use the traces that you save with `make up`.
+never build an image yourself. After the first run, all targets except `test-api` and `e2e` work offline. These two build
+the images of the app, and that build asks the registry for the base images. The tests never use the traces that you save with `make up`.
 
 If a Playwright test fails, its screenshot and trace are in `test-results/`.
 
@@ -24,7 +25,7 @@ The unit tests compare the math against fixed values from sources outside this c
 its source: the GeographicLib documentation, the WGS84 definition, or a one-time PostGIS query.
 
 The Playwright tests block the Esri tiles. They click by pixel on the map and read the numbers in the side panel,
-so they pass offline. They delete the traces that they make. The location tests set a fixed position and a
+so they need no satellite images. They delete the traces that they make. The location tests set a fixed position and a
 fixed permission state, so they need no real GPS.
 
 ## Run the development stack
@@ -47,11 +48,11 @@ A normal stop saves the emulator data in a Docker volume, and the next start loa
 
 All ports are on 127.0.0.1 only:
 
-| Variable | Default | Service | The web app gets |
-|---|---|---|---|
-| `DEV_WEB_PORT` | `8081` | Web app | |
-| `AUTH_PORT` | `9099` | Login emulator | `VITE_AUTH_EMULATOR_URL` |
-| `FIRESTORE_PORT` | `8085` | Firestore emulator | `VITE_FIRESTORE_EMULATOR_HOST`, `VITE_FIRESTORE_EMULATOR_PORT` |
+| Variable         | Default | Service            | The web app gets                                               |
+| ---------------- | ------- | ------------------ | -------------------------------------------------------------- |
+| `DEV_WEB_PORT`   | `8081`  | Web app            |                                                                |
+| `AUTH_PORT`      | `9099`  | Login emulator     | `VITE_AUTH_EMULATOR_URL`                                       |
+| `FIRESTORE_PORT` | `8085`  | Firestore emulator | `VITE_FIRESTORE_EMULATOR_HOST`, `VITE_FIRESTORE_EMULATOR_PORT` |
 
 ### Two worktrees at the same time
 
