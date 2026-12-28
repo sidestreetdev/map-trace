@@ -59,5 +59,5 @@ All configuration comes from environment variables, so the images can run on any
 | `PORT`              | api     | `3000`                                               |
 | `API_UPSTREAM`      | web     | `http://api:3000`                                    |
 | `WEB_PORT`          | compose | `8080`                                               |
-| `DB_PORT`           | compose | `5433` (bound to 127.0.0.1, used by `make test-api`) |
+| `DB_PORT`           | compose | `5433` (bound to 127.0.0.1)                          |
 | `POSTGRES_PASSWORD` | compose | `maptrace`                                           |
