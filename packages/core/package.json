@@ -7,7 +7,8 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
-    "./color": "./src/color.ts"
+    "./color": "./src/color.ts",
+    "./types": "./src/types.ts"
   },
   "dependencies": {
     "@map-trace/geo": "*",
