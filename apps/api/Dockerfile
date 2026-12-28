@@ -1,13 +1,15 @@
-# Build context: repository root (the API bundles the shared geo package).
+# Build context: repository root (the API bundles the shared packages).
 FROM node:24-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
+COPY packages/core/package.json packages/core/
 COPY packages/geo/package.json packages/geo/
 COPY packages/firestore/package.json packages/firestore/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 RUN npm ci --workspace @map-trace/api --include-workspace-root
 COPY tsconfig.base.json ./
+COPY packages/core packages/core
 COPY packages/geo packages/geo
 COPY apps/api apps/api
 RUN npm run -w @map-trace/api build

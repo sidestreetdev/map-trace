@@ -1,3 +1,4 @@
+import { pickColor } from "@map-trace/core/color";
 import {
   DIVIDER_PROBLEM_MESSAGES,
   findDividerProblem,
@@ -8,7 +9,6 @@ import {
 } from "@map-trace/geo";
 import Fastify, { type FastifyInstance } from "fastify";
 import type pg from "pg";
-import { pickColor } from "./color.ts";
 import { type SectionInput, syncSections, UnprocessableError } from "./sections.ts";
 
 const point = {

@@ -31,6 +31,11 @@ then must find overlaps and gaps. The browser computes the faces with a walk aro
 `packages/geo`, to show live areas. The API does not use the faces from the browser. It computes them with PostGIS
 `ST_Node` and `ST_Polygonize` and measures them with GeographicLib, the same as the other numbers.
 
+`packages/core` does the work of the API in plain TypeScript, for a later move to browser code with Firestore. It
+calculates sections with `computeFaces` and selection totals with JSTS (a JavaScript geometry library). Its tests compare
+the results with fixed PostGIS values. The API uses only the color logic of this package today. The web app uses only
+its types.
+
 The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/postgis` image has no arm64 build.
 
 ## Access model

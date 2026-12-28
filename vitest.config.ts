@@ -6,11 +6,7 @@ export default defineConfig({
       {
         test: {
           name: "unit",
-          include: [
-            "packages/geo/src/**/*.test.ts",
-            "apps/web/src/**/*.test.ts",
-            "apps/api/src/**/*.test.ts",
-          ],
+          include: ["packages/*/src/**/*.test.ts", "apps/web/src/**/*.test.ts", "apps/api/src/**/*.test.ts"],
         },
       },
       { test: { name: "api", include: ["apps/api/test/**/*.test.ts"], fileParallelism: false } },

@@ -8,6 +8,7 @@ RUN useradd --create-home dev && mkdir /app /data && chown dev:dev /app /data
 USER dev
 WORKDIR /app
 COPY --chown=dev:dev package.json package-lock.json ./
+COPY --chown=dev:dev packages/core/package.json packages/core/
 COPY --chown=dev:dev packages/geo/package.json packages/geo/
 COPY --chown=dev:dev packages/firestore/package.json packages/firestore/
 COPY --chown=dev:dev apps/api/package.json apps/api/

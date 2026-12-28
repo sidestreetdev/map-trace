@@ -1,0 +1,17 @@
+{
+  "name": "@map-trace/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./color": "./src/color.ts",
+    "./types": "./src/types.ts"
+  },
+  "dependencies": {
+    "@map-trace/geo": "*",
+    "jsts": "^2.12.1"
+  }
+}

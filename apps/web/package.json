@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@map-trace/core": "*",
     "@map-trace/geo": "*",
     "maplibre-gl": "^6.21.0"
   },
