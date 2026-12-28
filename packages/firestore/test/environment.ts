@@ -5,7 +5,15 @@ import {
   initializeTestEnvironment,
   type RulesTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { type DocumentData, doc, type Firestore, setDoc, setLogLevel, Timestamp } from "firebase/firestore";
+import {
+  type DocumentData,
+  doc,
+  type Firestore,
+  getDoc,
+  setDoc,
+  setLogLevel,
+  Timestamp,
+} from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach } from "vitest";
 import testConfig from "../firebase.test.json" with { type: "json" };
 
@@ -58,6 +66,8 @@ export interface RulesTestContext {
   signedOut: () => Firestore;
   /** Writes a document without the rules. */
   seedDocument: (path: string, data: DocumentData) => Promise<void>;
+  /** Reads a document without the rules. */
+  readDocument: (path: string) => Promise<DocumentData | undefined>;
 }
 
 /** Starts each test with only the access list and `list` mode in the database. */
@@ -66,6 +76,14 @@ export function useRulesTestContext(): RulesTestContext {
 
   const seedDocument = (path: string, data: DocumentData) =>
     environment.withSecurityRulesDisabled((context) => setDoc(doc(context.firestore(), path), data));
+
+  const readDocument = async (path: string) => {
+    let data: DocumentData | undefined;
+    await environment.withSecurityRulesDisabled(async (context) => {
+      data = (await getDoc(doc(context.firestore(), path))).data();
+    });
+    return data;
+  };
 
   beforeAll(async () => {
     setLogLevel("silent"); // The client logs a warning for each denied request.
@@ -96,5 +114,6 @@ export function useRulesTestContext(): RulesTestContext {
         .firestore() as unknown as Firestore,
     signedOut: () => environment.unauthenticatedContext().firestore() as unknown as Firestore,
     seedDocument,
+    readDocument,
   };
 }

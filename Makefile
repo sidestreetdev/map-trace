@@ -13,11 +13,12 @@ DEV_PROJECT ?= $(or $(COMPOSE_PROJECT_NAME),map-trace-dev)
 SAFE_DEV_PROJECT = $(if $(filter $(APP_PROJECT),$(DEV_PROJECT)),$(error DEV_PROJECT cannot be $(APP_PROJECT), because that project holds the saved traces),$(DEV_PROJECT))
 DEV_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT) -f compose.dev.yaml
 TEST_API_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-test-api -f compose.yaml -f compose.test.yaml
+TEST_STORE_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-test-store -f compose.dev.yaml
 E2E_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-e2e -f compose.yaml -f compose.test.yaml
 # Files that a container writes to the source folder get the owner of the host user.
 AS_HOST_USER = --user "$$(id -u):$$(id -g)"
 
-.PHONY: help up down logs build ps test test-api test-rules e2e dev dev-down dev-clean lint fmt clean
+.PHONY: help up down logs build ps test test-api test-rules test-store e2e dev dev-down dev-clean lint fmt clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -60,6 +61,11 @@ test-api: ## Run API integration tests against a temporary PostGIS
 
 test-rules: ## Run the Firestore security rule tests
 	$(DEV_COMPOSE) run --rm --build test-rules
+
+test-store: ## Run the Firestore store tests with the security rules, against a temporary emulator
+	@trap '$(TEST_STORE_COMPOSE) --profile test down' EXIT; \
+	$(TEST_STORE_COMPOSE) up -d --build --wait test-emulator \
+	  && $(TEST_STORE_COMPOSE) run --rm --build test-store
 
 e2e: ## Run Playwright tests in Chromium against a temporary copy of the app
 	@mkdir -p test-results

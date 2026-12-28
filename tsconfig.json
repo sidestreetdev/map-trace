@@ -5,6 +5,7 @@
     { "path": "packages/core" },
     { "path": "packages/firestore" },
     { "path": "apps/api" },
-    { "path": "apps/web" }
+    { "path": "apps/web" },
+    { "path": "apps/web/test" }
   ]
 }
