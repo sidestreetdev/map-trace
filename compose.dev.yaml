@@ -1,6 +1,14 @@
 # Development tools. Separate from compose.yaml, which holds the saved traces of the app.
-# COMPOSE_PROJECT_NAME changes the project name, for example to run two worktrees at the same time.
+# The Makefile sets the project name with DEV_PROJECT, for example to run two worktrees at the same time.
 name: map-trace-dev
+
+x-tools: &tools
+  image: ${COMPOSE_PROJECT_NAME}-tools
+  build:
+    context: .
+    dockerfile: tools/Dockerfile
+    target: source
+  init: true
 
 x-firebase: &firebase
   image: ${COMPOSE_PROJECT_NAME}-firebase
@@ -10,6 +18,41 @@ x-firebase: &firebase
   init: true
 
 services:
+  web:
+    <<: *tools
+    working_dir: /app/apps/web
+    command: npx vite --host 0.0.0.0 --port 5173 --strictPort
+    environment:
+      # The browser on the host uses these addresses, so they have the ports of the host.
+      VITE_AUTH_EMULATOR_URL: http://127.0.0.1:${AUTH_PORT:-9099}
+      VITE_FIRESTORE_EMULATOR_HOST: 127.0.0.1
+      VITE_FIRESTORE_EMULATOR_PORT: ${FIRESTORE_PORT:-8085}
+    # Only source files. A mount of all of apps/web hides packages that npm puts in apps/web/node_modules.
+    volumes:
+      - ./apps/web/src:/app/apps/web/src:ro
+      - ./apps/web/public:/app/apps/web/public:ro
+      - ./apps/web/index.html:/app/apps/web/index.html:ro
+      - ./apps/web/vite.config.ts:/app/apps/web/vite.config.ts:ro
+      - ./packages/core/src:/app/packages/core/src:ro
+      - ./packages/geo/src:/app/packages/geo/src:ro
+    ports:
+      - "127.0.0.1:${DEV_WEB_PORT:-8081}:5173"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:5173').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Unit tests, lint, and format. The Makefile gives the command.
+  tools:
+    <<: *tools
+    profiles: [test]
+    network_mode: none
+
   emulators:
     <<: *firebase
     command: /app/packages/firestore/start-emulators.sh

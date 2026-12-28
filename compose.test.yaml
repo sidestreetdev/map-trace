@@ -1,0 +1,54 @@
+# Test runs of the app. The Makefile adds this file to compose.yaml, with a project of its own for each target.
+# The tests delete rows, so they must never use the database of the app.
+services:
+  db:
+    ports: !reset []
+    volumes: !reset []
+    tmpfs: /var/lib/postgresql/data
+    # A new database first runs a temporary server that listens only on the socket. A check over TCP waits for the
+    # real one.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U maptrace -d maptrace"]
+
+  web:
+    ports: !reset []
+
+  test-api:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: tools/Dockerfile
+      target: source
+    init: true
+    command: npm run test:api
+    environment:
+      TEST_DATABASE_URL: postgres://maptrace:${POSTGRES_PASSWORD:-maptrace}@db:5432/maptrace
+    depends_on:
+      db:
+        condition: service_healthy
+
+  e2e:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: tools/Dockerfile
+      target: e2e
+    init: true
+    command: npm run e2e
+    # Chromium gives a position only to a secure address, and http://localhost is one. http://web is not.
+    network_mode: service:web
+    # Chromium can crash with the default of 64 MB.
+    shm_size: 1gb
+    environment:
+      CI: ${CI:-}
+      BASE_URL: http://localhost:8080
+      # The user id of the host has no home folder in the image.
+      HOME: /tmp
+    volumes:
+      - ./test-results:/app/test-results
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  db-data: !reset null
