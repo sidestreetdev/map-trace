@@ -3,6 +3,7 @@ FROM node:24-alpine AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/geo/package.json packages/geo/
+COPY packages/firestore/package.json packages/firestore/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 RUN npm ci --workspace @map-trace/web --include-workspace-root

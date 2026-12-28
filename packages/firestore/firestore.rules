@@ -1,0 +1,136 @@
+rules_version = '2';
+
+// Each get() and exists() is a billed read, also when the request is denied. Thus the free checks come first.
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // Stored addresses are lowercase. A login address can have upper-case letters.
+    function email() { return request.auth.token.email.lower(); }
+    function isSignedIn() { return request.auth != null && request.auth.token.email_verified == true; }
+    function accessPath() { return /databases/$(db)/documents/access/$(email()); }
+    function isOpenToAll() { return get(/databases/$(db)/documents/config/access).data.mode == 'open'; }
+    function hasAccess() { return isSignedIn() && (exists(accessPath()) || isOpenToAll()); }
+    // get() of a missing document is an error, and an error denies the request.
+    function isAdmin() { return isSignedIn() && get(accessPath()).data.role == 'admin'; }
+
+    function hasExactFields(data, fields) { return data.keys().hasOnly(fields) && data.keys().hasAll(fields); }
+    function isName(value) { return value is string && value.size() >= 1 && value.size() <= 200; }
+    function isEmail(value) { return value.matches('[^@,/\\sA-Z]+@[^@,/\\sA-Z]+'); }
+
+    // Rules have no loops. To check each item of a list, join the items and compare the text with one pattern.
+    // join() also turns a number or null into text, so those pass. They match no address, trace, or group.
+    function isEmailList(value) {
+      return value is list && value.size() <= 100
+        && (value.size() == 0 || value.join(',').matches('[^@,/\\sA-Z]+@[^@,/\\sA-Z]+(,[^@,/\\sA-Z]+@[^@,/\\sA-Z]+)*'));
+    }
+    function isIdList(value) {
+      return value is list && value.size() <= 10000
+        && (value.size() == 0 || value.join(',').matches('[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*'));
+    }
+
+    match /config/access {
+      function isValidConfig(data) { return hasExactFields(data, ['mode']) && data.mode in ['list', 'open']; }
+
+      allow get: if isSignedIn();
+      allow create, update: if isValidConfig(request.resource.data) && isAdmin();
+    }
+
+    match /access/{who} {
+      function isValidAccess(data) { return hasExactFields(data, ['role']) && data.role in ['user', 'admin']; }
+      // An admin cannot change their own access, so at least one admin always remains.
+      function isOtherAccount() { return isSignedIn() && who != email(); }
+
+      allow get: if isSignedIn() && who == email();
+      allow read: if isAdmin();
+      allow create, update: if isOtherAccount() && isEmail(who) && isValidAccess(request.resource.data) && isAdmin();
+      allow delete: if isOtherAccount() && isAdmin();
+    }
+
+    match /accessRequests/{who} {
+      allow create: if isSignedIn() && who == email()
+        && hasExactFields(request.resource.data, ['createdAt'])
+        && request.resource.data.createdAt == request.time;
+      allow get: if isSignedIn() && who == email();
+      allow read, delete: if isAdmin();
+    }
+
+    match /users/{uid} {
+      function isSelf() { return isSignedIn() && request.auth.uid == uid; }
+      function isValidPlacement(data) {
+        return hasExactFields(data, ['order', 'groupOf'])
+          && isIdList(data.order)
+          && data.groupOf is map
+          && isIdList(data.groupOf.keys())
+          && isIdList(data.groupOf.values());
+      }
+
+      allow get, delete: if isSelf() && hasAccess();
+      allow create, update: if isSelf() && isValidPlacement(request.resource.data) && hasAccess();
+
+      match /groups/{groupId} {
+        function isValidGroup(data) {
+          return hasExactFields(data, ['name', 'createdAt']) && isName(data.name) && data.createdAt is timestamp;
+        }
+
+        allow read, delete: if isSelf() && hasAccess();
+        // Old dates are permitted, because an import restores a backup.
+        allow create: if isSelf() && isValidGroup(request.resource.data)
+          && request.resource.data.createdAt <= request.time
+          && hasAccess();
+        allow update: if isSelf() && isValidGroup(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && hasAccess();
+      }
+    }
+
+    match /traces/{traceId} {
+      function isOwner() { return resource.data.owner == request.auth.uid; }
+      function canManage() { return isOwner() || email() in resource.data.managers; }
+      function canEdit() { return canManage() || email() in resource.data.editors; }
+      function canRead() { return canEdit() || email() in resource.data.readers; }
+
+      function isValidShape(data) {
+        // The size limit of geometry leaves room for the other fields in a document of 1 MiB.
+        return data.geometry is string && data.geometry.size() >= 1 && data.geometry.size() <= 900000
+          && data.isClosed is bool
+          && data.distanceM is number && data.distanceM >= 0
+          && (data.isClosed ? (data.areaAcres is number && data.areaAcres >= 0) : data.areaAcres == null)
+          && data.sections is list && data.sections.size() <= 1000;
+      }
+      function isValidTrace(data) {
+        return hasExactFields(data, ['owner', 'managers', 'editors', 'readers', 'version', 'name', 'color', 'geometry',
+            'isClosed', 'distanceM', 'areaAcres', 'sections', 'createdAt', 'updatedAt'])
+          && isEmailList(data.managers) && isEmailList(data.editors) && isEmailList(data.readers)
+          && data.version is int
+          && isName(data.name)
+          && data.color is string && data.color.matches('#[0-9a-f]{6}')
+          && data.createdAt is timestamp && data.updatedAt is timestamp
+          && isValidShape(data);
+      }
+      function changedFields() { return request.resource.data.diff(resource.data).affectedKeys(); }
+      // "Last modified" is the last edit of the trace itself, so color and sharing changes can keep it.
+      function hasHonestUpdatedAt() {
+        return request.resource.data.updatedAt == request.time
+          || changedFields().hasOnly(['color', 'managers', 'editors', 'readers', 'version']);
+      }
+
+      allow read: if isSignedIn() && canRead() && hasAccess();
+      // Old dates are permitted, because an import restores a backup.
+      allow create: if isSignedIn()
+        && request.resource.data.owner == request.auth.uid
+        && request.resource.data.version == 1
+        && isValidTrace(request.resource.data)
+        && request.resource.data.createdAt <= request.resource.data.updatedAt
+        && request.resource.data.updatedAt <= request.time
+        && hasAccess();
+      allow update: if isSignedIn() && canEdit()
+        && (canManage() || !changedFields().hasAny(['managers', 'editors', 'readers']))
+        && request.resource.data.owner == resource.data.owner
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.version == resource.data.version + 1
+        && isValidTrace(request.resource.data)
+        && hasHonestUpdatedAt()
+        && hasAccess();
+      allow delete: if isSignedIn() && isOwner() && hasAccess();
+    }
+  }
+}

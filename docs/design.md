@@ -32,3 +32,39 @@ then must find overlaps and gaps. The browser computes the faces with a walk aro
 `ST_Node` and `ST_Polygonize` and measures them with GeographicLib, the same as the other numbers.
 
 The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/postgis` image has no arm64 build.
+
+## Access model
+
+This model is for a later version that keeps traces in Firestore. The current app has no login. The browser will talk to
+Firestore directly, so the security rules in `packages/firestore/firestore.rules` are the only protection of the data.
+
+A person logs in with Google. The rules use only a verified address, in lowercase. The document `config/access` holds the
+mode of the app. In `list` mode, only the accounts in `access` can use the app. In `open` mode, each Google account can.
+An admin changes the mode and the list. An admin cannot change their own access, so at least one admin always remains.
+A person without access can store one access request, and only admins can list the requests.
+
+Each trace has one owner and three lists of addresses:
+
+| Action                                    | Reader | Editor | Manager | Owner |
+| ----------------------------------------- | ------ | ------ | ------- | ----- |
+| See the trace                             | Yes    | Yes    | Yes     | Yes   |
+| Edit the trace                            | No     | Yes    | Yes     | Yes   |
+| Change the readers, editors, and managers | No     | No     | Yes     | Yes   |
+| Delete the trace                          | No     | No     | No      | Yes   |
+
+Nobody can change the owner. An admin has no special access to traces. The order and the groups of traces are private to
+each person.
+
+The rules also check the stored data:
+
+- A document has exactly the expected fields, with the correct types and size limits.
+- Each save adds 1 to `version`. If a different device saved first, the rules reject the save.
+- `createdAt` never changes. `updatedAt` is the time of the save. A change of only the color or the sharing can keep the
+  old `updatedAt`, because the trace itself did not change.
+- A new trace can have old dates, because an import restores a backup. No date can be in the future.
+
+The rules have limits. They do not calculate geometry, so a person with changed browser code can store wrong numbers in
+a trace that they can edit. Rules have no loops, so they check the number of sections but not the fields of each one.
+
+Firestore bills each document that the rules read. The rules make the checks that need no read first. A listed account
+costs one read for each request, and other accounts cost two.
