@@ -26,5 +26,11 @@ jobs:
       - run: make install
       - run: make lint
       - run: make test
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make test-rules
   # API (PostGIS) and Playwright tests need the compose stack. Add a second job with
   # `make test-api` and `make e2e` once the unit job is green.
