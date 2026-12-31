@@ -1,5 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
+const chromium = { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } };
+
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: false,
@@ -13,7 +15,9 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
+  // `make e2e` and `make e2e-login` each start the app version that their project needs.
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"], viewport: { width: 1280, height: 800 } } },
+    { name: "http", testIgnore: "login/**", use: chromium },
+    { name: "login", testMatch: "login/**/*.spec.ts", use: chromium },
   ],
 });

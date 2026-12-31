@@ -12,7 +12,9 @@
     "test": "vitest run --project unit",
     "test:api": "vitest run --project api",
     "test:store": "vitest run --project store",
-    "e2e": "playwright test"
+    "test:build": "vitest run --project build",
+    "e2e": "playwright test --project http",
+    "e2e:login": "playwright test --project login"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
