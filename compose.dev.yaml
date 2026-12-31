@@ -86,5 +86,35 @@ services:
       - ./vitest.config.ts:/app/vitest.config.ts:ro
       - ./tsconfig.base.json:/app/tsconfig.base.json:ro
 
+  # The emulator of test-store. It keeps no data.
+  test-emulator:
+    <<: *firebase
+    profiles: [test]
+    command: >-
+      node /app/node_modules/firebase-tools/lib/bin/firebase.js emulators:start
+      --config /app/packages/firestore/firebase.test.json --project demo-map-trace
+    network_mode: none
+    volumes:
+      - ./packages/firestore:/app/packages/firestore:ro
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:8185').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  test-store:
+    <<: *tools
+    profiles: [test]
+    command: npm run test:store
+    # The test emulator listens only on 127.0.0.1.
+    network_mode: service:test-emulator
+    depends_on:
+      test-emulator:
+        condition: service_healthy
+
 volumes:
   emulator-data:

@@ -73,3 +73,25 @@ a trace that they can edit. Rules have no loops, so they check the number of sec
 
 Firestore bills each document that the rules read. The rules make the checks that need no read first. A listed account
 costs one read for each request, and other accounts cost two.
+
+## Firestore store
+
+The store in `apps/web/src/firestore-api.ts` is for the same later version. It uses Firestore Lite, the small Firestore
+library with no cache and no live updates. If there is no network, a call fails, and the user sees the reason.
+
+The free plan has a daily limit for reads, so the store keeps the loaded traces in memory:
+
+- The first call loads all traces that the person can see, their groups, and their order.
+- `list` and `groups` load everything again after 5 minutes.
+- `get` reads the one trace again after 30 seconds, so the user does not start to edit an old version. The app calls
+  `get` twice when it opens a trace. The second call does not read the trace again, because a newer version must not
+  replace the opened one unseen.
+- An unknown trace id and a rejected change also cause a load.
+- A document is parsed again only if its version changed.
+
+A save sends the version that the user opened, plus 1. The rules give the same error for a version conflict, a missing
+role, and a deleted trace. After this error, the store loads the list again and compares it to find the reason. A color
+change in the same tab does not cause a conflict with an open trace. A color change in a different tab does.
+
+Changes of the order and the groups run in transactions, so two tabs do not lose the changes of each other. If both
+tabs change the order, the last one wins.

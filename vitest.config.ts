@@ -12,6 +12,7 @@ export default defineConfig({
       { test: { name: "api", include: ["apps/api/test/**/*.test.ts"], fileParallelism: false } },
       // One database for all files, so the files cannot run at the same time.
       { test: { name: "rules", include: ["packages/firestore/test/**/*.test.ts"], fileParallelism: false } },
+      { test: { name: "store", include: ["apps/web/test/**/*.test.ts"], fileParallelism: false } },
     ],
   },
 });
