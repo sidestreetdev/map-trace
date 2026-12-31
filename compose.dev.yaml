@@ -53,6 +53,25 @@ services:
     profiles: [test]
     network_mode: none
 
+  # Tests of the static site that make site builds. The server and the browser are in the same container.
+  test-site:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: tools/Dockerfile
+      target: e2e
+    init: true
+    command: npx playwright test --config playwright.site.config.ts
+    network_mode: none
+    # Chromium can crash with the default of 64 MB.
+    shm_size: 1gb
+    environment:
+      # The user id of the host has no home folder in the image.
+      HOME: /tmp
+    volumes:
+      - ./dist:/app/dist:ro
+      - ./test-results:/app/test-results
+
   emulators:
     <<: *firebase
     command: /app/packages/firestore/start-emulators.sh

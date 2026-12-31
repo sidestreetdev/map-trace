@@ -28,8 +28,9 @@ RUN npx playwright install --with-deps --only-shell chromium
 # accepts the error "busy", but not the error "permission denied" that a read-only parent gives.
 RUN chmod 777 /app
 USER node
-COPY --chown=node:node playwright.config.ts ./
+COPY --chown=node:node playwright.config.ts playwright.site.config.ts ./
 COPY --chown=node:node e2e e2e
 # The login tests use the fake accounts of `make dev`.
 COPY --chown=node:node apps/web/dev apps/web/dev
 COPY --chown=node:node apps/web/src/local-accounts.ts apps/web/src/
+COPY --chown=node:node e2e-site e2e-site

@@ -19,7 +19,9 @@ E2E_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-e2e -f compose.yaml -f compo
 # Files that a container writes to the source folder get the owner of the host user.
 AS_HOST_USER = --user "$$(id -u):$$(id -g)"
 
-.PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login dev dev-down dev-clean lint fmt clean
+SITE_VARIABLES := VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_APP_ID
+
+.PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login site test-site dev dev-down dev-clean lint fmt clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -83,6 +85,24 @@ e2e-login: ## Run Playwright tests of the version with login, against temporary 
 	@trap '$(E2E_LOGIN_COMPOSE) --profile test down' EXIT; \
 	$(E2E_LOGIN_COMPOSE) up -d --build --wait test-web \
 	  && $(E2E_LOGIN_COMPOSE) run --rm --build $(AS_HOST_USER) e2e-login
+
+# Without the four variables, Vite builds a site that has no login. The variables go to the container by name only, so
+# that no value is in a command or a log.
+site: ## Build the static site into dist/ (needs the four VITE_FIREBASE_ variables)
+	@missing=0; \
+	for name in $(SITE_VARIABLES); do \
+	  if [ -z "$${!name}" ]; then echo "make site: $$name is missing or empty" >&2; missing=1; fi; \
+	done; \
+	exit $$missing
+	@mkdir -p dist
+	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) $(addprefix -e ,$(SITE_VARIABLES)) \
+	  -v "$(CURDIR)/dist:/site" -w /app/apps/web tools \
+	  npx vite build --configLoader native --outDir /site --emptyOutDir
+
+test-site: ## Test the static site in dist/ (run make site first)
+	@test -f dist/index.html || { echo "make test-site: dist/ has no site. Run make site first." >&2; exit 1; }
+	@mkdir -p test-results
+	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) test-site
 
 lint: ## Lint, format check, and type check
 	$(DEV_COMPOSE) run --rm --build tools npm run lint
