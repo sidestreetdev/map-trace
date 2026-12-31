@@ -5,6 +5,15 @@ export class TraceStoreError extends Error {
   override readonly name: string = "TraceStoreError";
 }
 
+/** The rules do not let this account use the app. */
+export class NoAccessError extends TraceStoreError {
+  override readonly name = "NoAccessError";
+
+  constructor(options?: ErrorOptions) {
+    super("Your account does not have access to this app.", options);
+  }
+}
+
 /** A different tab, device, or person saved the trace after the user opened it. */
 export class TraceConflictError extends TraceStoreError {
   override readonly name = "TraceConflictError";

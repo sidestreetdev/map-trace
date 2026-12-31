@@ -11,7 +11,9 @@ make test        # unit tests: geo math, trace rules, sections, totals, stored f
 make test-api    # API tests against a temporary PostGIS
 make test-rules  # Firestore security rule tests, with their own emulator
 make test-store  # tests of the Firestore store with the real rules, against a temporary emulator
-make e2e         # Playwright tests in Chromium, against a temporary copy of the app
+make test-build  # production builds: no fake accounts, and no Firebase in the version without login
+make e2e         # Playwright tests of the version without login, against a temporary copy of the app
+make e2e-login   # Playwright tests of the version with login, against temporary emulators
 make lint        # Biome and TypeScript checks
 make fmt         # format the source files and fix lint issues
 ```
@@ -43,8 +45,28 @@ If you save a source file of the web app, `packages/core`, or `packages/geo`, th
 dependency or a different file, run `make dev` again.
 
 An emulator is a local copy of a Firebase service. `make dev` starts the emulators for login and for Firestore, a hosted
-document database. They use the project id `demo-map-trace`, which can never reach real data. The web app does not use
-them yet, so the page shows that it cannot load traces.
+document database. They use the project id `demo-map-trace`, which can never reach real data.
+
+### Fake accounts
+
+The login screen has a button for each fake account. These buttons need no internet and no Google account.
+
+| Button                       | Address               | Access  |
+| ---------------------------- | --------------------- | ------- |
+| Local: Admin                 | `admin@example.com`   | `admin` |
+| Local: User                  | `user@example.com`    | `user`  |
+| Local: Person without access | `visitor@example.com` | None    |
+
+"Log in with Google" opens the login page of the emulator, where you can add other fake accounts. It needs the internet,
+because Firebase loads a part of the popup code from Google.
+
+`make dev` adds the access of these accounts if the emulator has no access data. It never changes saved data. To get the
+first state back, run `make dev-clean`, and then `make dev`. This deletes all emulator data.
+
+The accounts are in `apps/web/src/local-accounts.ts`. A production build does not contain them, and `make test-build`
+makes sure of it.
+
+### Data and ports
 
 A normal stop saves the emulator data in a Docker volume, and the next start loads it. A hard kill, such as
 `docker kill`, loses the changes since the last start.
@@ -87,7 +109,8 @@ A client of these rules must do the following:
 ## The Firestore store
 
 `createFirestoreApi` in `apps/web/src/firestore-api.ts` gives the same calls as the HTTP `api` object. The interface
-`TraceApi` in `apps/web/src/api.ts` names them. The app still uses the HTTP version.
+`TraceApi` in `apps/web/src/api.ts` names them. The app uses it in a build with login. [Design choices](design.md#login)
+says which build that is.
 
 - `update` takes the version that the user opened. If a different tab, device, or person saved the trace after that,
   `update` fails with a `TraceConflictError`.

@@ -1,7 +1,7 @@
 {
   "extends": "../../../tsconfig.base.json",
-  "compilerOptions": { "composite": true, "outDir": "../dist/test-types" },
-  "include": ["."],
+  "compilerOptions": { "composite": true, "rootDir": "..", "outDir": "../dist/test-types" },
+  "include": [".", "../dev"],
   "references": [
     { "path": ".." },
     { "path": "../../../packages/core" },

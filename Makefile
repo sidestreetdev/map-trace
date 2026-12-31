@@ -14,11 +14,12 @@ SAFE_DEV_PROJECT = $(if $(filter $(APP_PROJECT),$(DEV_PROJECT)),$(error DEV_PROJ
 DEV_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT) -f compose.dev.yaml
 TEST_API_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-test-api -f compose.yaml -f compose.test.yaml
 TEST_STORE_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-test-store -f compose.dev.yaml
+E2E_LOGIN_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-e2e-login -f compose.dev.yaml
 E2E_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-e2e -f compose.yaml -f compose.test.yaml
 # Files that a container writes to the source folder get the owner of the host user.
 AS_HOST_USER = --user "$$(id -u):$$(id -g)"
 
-.PHONY: help up down logs build ps test test-api test-rules test-store e2e dev dev-down dev-clean lint fmt clean
+.PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login dev dev-down dev-clean lint fmt clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -41,6 +42,7 @@ build: ## Build the container images
 
 dev: ## Start the web app with live reload and the emulators (DEV_WEB_PORT, AUTH_PORT, FIRESTORE_PORT)
 	$(DEV_COMPOSE) up -d --build --wait
+	@$(DEV_COMPOSE) exec -T web node dev/seed.ts
 	@echo "Web: http://$$($(DEV_COMPOSE) port web 5173)"
 	@echo "Login emulator: http://$$($(DEV_COMPOSE) port emulators 9099)"
 	@echo "Firestore emulator: http://$$($(DEV_COMPOSE) port emulators 8085)"
@@ -53,6 +55,9 @@ dev-clean: ## Stop make dev and DELETE the emulator data (keeps the saved traces
 
 test: ## Run unit tests (geo math, closed-ring rule, formatting)
 	$(DEV_COMPOSE) run --rm --build tools npm test
+
+test-build: ## Make sure that a production build has no fake accounts, and that a build without login has no Firebase
+	$(DEV_COMPOSE) run --rm --build tools npm run test:build
 
 test-api: ## Run API integration tests against a temporary PostGIS
 	@trap '$(TEST_API_COMPOSE) down' EXIT; \
@@ -68,10 +73,16 @@ test-store: ## Run the Firestore store tests with the security rules, against a 
 	  && $(TEST_STORE_COMPOSE) run --rm --build test-store
 
 e2e: ## Run Playwright tests in Chromium against a temporary copy of the app
-	@mkdir -p test-results
+	@mkdir -p test-results/http
 	@trap '$(E2E_COMPOSE) down' EXIT; \
 	$(E2E_COMPOSE) up -d --build --wait web \
 	  && $(E2E_COMPOSE) run --rm --build $(AS_HOST_USER) e2e
+
+e2e-login: ## Run Playwright tests of the version with login, against temporary emulators
+	@mkdir -p test-results/login
+	@trap '$(E2E_LOGIN_COMPOSE) --profile test down' EXIT; \
+	$(E2E_LOGIN_COMPOSE) up -d --build --wait test-web \
+	  && $(E2E_LOGIN_COMPOSE) run --rm --build $(AS_HOST_USER) e2e-login
 
 lint: ## Lint, format check, and type check
 	$(DEV_COMPOSE) run --rm --build tools npm run lint

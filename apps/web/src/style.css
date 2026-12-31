@@ -168,6 +168,41 @@ button.link {
   background: var(--bg);
   color: var(--text);
 }
+.account-email {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* A login or an error screen has no map. */
+body[data-screen] #map {
+  display: none;
+}
+body[data-screen] #panel {
+  margin: auto;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.screen p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.confirm ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.confirm li.row {
+  align-items: center;
+  justify-content: space-between;
+}
 .stats {
   display: grid;
   grid-template-columns: 1fr 1fr;

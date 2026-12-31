@@ -86,7 +86,7 @@ services:
       - ./vitest.config.ts:/app/vitest.config.ts:ro
       - ./tsconfig.base.json:/app/tsconfig.base.json:ro
 
-  # The emulator of test-store. It keeps no data.
+  # The emulators of test-store and e2e-login. They keep no data.
   test-emulator:
     <<: *firebase
     profiles: [test]
@@ -101,7 +101,7 @@ services:
         - CMD
         - node
         - -e
-        - fetch('http://127.0.0.1:8185').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+        - Promise.all([9199,8185].map(p=>fetch('http://127.0.0.1:'+p))).then(r=>process.exit(r.every(x=>x.ok)?0:1),()=>process.exit(1))
       interval: 2s
       timeout: 3s
       retries: 30
@@ -114,6 +114,55 @@ services:
     network_mode: service:test-emulator
     depends_on:
       test-emulator:
+        condition: service_healthy
+
+  # The app with login, built as for production but with the emulators. It shares the network of test-emulator, which has
+  # no internet, so a test cannot depend on a real service.
+  test-web:
+    <<: *tools
+    profiles: [test]
+    working_dir: /app/apps/web
+    command: sh -c "npx vite build && exec npx vite preview --host 127.0.0.1 --port 8080 --strictPort"
+    network_mode: service:test-emulator
+    environment:
+      VITE_AUTH_EMULATOR_URL: http://127.0.0.1:9199
+      VITE_FIRESTORE_EMULATOR_HOST: 127.0.0.1
+      VITE_FIRESTORE_EMULATOR_PORT: 8185
+    depends_on:
+      test-emulator:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:8080').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  e2e-login:
+    image: ${COMPOSE_PROJECT_NAME}-e2e
+    build:
+      context: .
+      dockerfile: tools/Dockerfile
+      target: e2e
+    init: true
+    profiles: [test]
+    command: npm run e2e:login
+    network_mode: service:test-emulator
+    # Chromium can crash with the default of 64 MB.
+    shm_size: 1gb
+    environment:
+      CI: ${CI:-}
+      BASE_URL: http://127.0.0.1:8080
+      # The user id of the host has no home folder in the image.
+      HOME: /tmp
+    volumes:
+      # Playwright deletes the old files in this folder, so each target has its own.
+      - ./test-results/login:/app/test-results
+    depends_on:
+      test-web:
         condition: service_healthy
 
 volumes:
