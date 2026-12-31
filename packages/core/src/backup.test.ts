@@ -1,38 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildBackup, InvalidBackupError, MAX_BACKUP_TRACES, parseBackup, toBackupText } from "./backup.ts";
-import { CENTER, FIELD, N, OPEN, S } from "./fixtures.ts";
-import { buildNewTrace } from "./save.ts";
-import type { Trace } from "./types.ts";
-
-const GROUP_ID = "00000000-0000-4000-8000-0000000000aa";
-const GROUP = { id: GROUP_ID, name: "Farm", createdAt: "2024-01-01T00:00:00.000Z" };
-const traceId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const EXPORTED_AT = new Date("2026-12-30T10:00:00Z");
-
-const trace = (n: number, changes: Partial<Trace> = {}): Trace => ({
-  ...buildNewTrace({ name: `Trace ${n}`, paths: OPEN }, { usedColors: [] }),
-  id: traceId(n),
-  groupId: null,
-  position: n,
-  createdAt: "2024-05-01T12:00:00.000Z",
-  updatedAt: "2024-05-02T12:00:00.000Z",
-  ...changes,
-});
-const dividedTrace = (n: number) =>
-  trace(n, {
-    ...buildNewTrace({ name: "Divided", paths: [FIELD], dividers: [[S, CENTER, N]] }, { usedColors: [] }),
-    groupId: GROUP_ID,
-  });
-const exportText = (traces: Trace[], groups = [GROUP]) =>
-  toBackupText(buildBackup({ traces, groups }, EXPORTED_AT));
-
-/** The text of a valid backup with two traces, after `change` changes its data. */
-// biome-ignore lint/suspicious/noExplicitAny: a test writes values with wrong types.
-function changedText(change: (file: any) => void): string {
-  const file = JSON.parse(exportText([trace(1), dividedTrace(2)]));
-  change(file);
-  return JSON.stringify(file);
-}
+import { InvalidBackupError, MAX_BACKUP_TRACES, parseBackup } from "./backup.ts";
+import { changedText, dividedTrace, exportText, GROUP, GROUP_ID, trace, traceId } from "./backup-fixtures.ts";
+import { CENTER, FIELD, N, S } from "./fixtures.ts";
 
 function findProblems(text: string): string[] {
   try {
