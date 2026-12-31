@@ -89,6 +89,28 @@ a trace that they can edit. Rules have no loops, so they check the number of sec
 Firestore bills each document that the rules read. The rules make the checks that need no read first. A listed account
 costs one read for each request, and other accounts cost two.
 
+## Access requests
+
+A person without access writes one document in `accessRequests`. Admins decide in the app. There is no server, so the app
+sends no email.
+
+Each decision is a transaction that reads the request and the access entry before it writes. A plain batch is not
+sufficient, because an approve after a decline still gives access. With the transaction, the second admin gets a message.
+An approve of an account that already has a role keeps this role.
+
+After a decline, the request is gone, and the person sees the button to ask again. The app does not name the reason.
+
+The session gives the functions for admins only to an admin, so for other people the link and the address `#/access` do
+nothing. This only keeps the screen simple. The security rules are the protection.
+
+These reads count for the daily limit:
+
+- A page load of an admin adds two reads: one for the count of the requests, and one for the check in the rules. For
+  other people, a page load adds none, because the app already reads the role.
+- The "No access" screen adds one read for each check.
+- The access screen reads each account and at most 100 requests at a time. Each Google account can write a request, so
+  without this limit, a stranger can make the screen expensive.
+
 ## Login
 
 A build has one of three login modes. `apps/web/vite.config.ts` reads the mode from the build variables:
