@@ -40,8 +40,8 @@ The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/po
 
 ## Access model
 
-This model is for a later version that keeps traces in Firestore. The current app has no login. The browser will talk to
-Firestore directly, so the security rules in `packages/firestore/firestore.rules` are the only protection of the data.
+This model is for the version with login, which keeps traces in Firestore. `make up` starts the version without login.
+The browser talks to Firestore directly, so the security rules in `packages/firestore/firestore.rules` are the only protection of the data.
 
 A person logs in with Google. The rules use only a verified address, in lowercase. The document `config/access` holds the
 mode of the app. In `list` mode, only the accounts in `access` can use the app. In `open` mode, each Google account can.
@@ -74,9 +74,34 @@ a trace that they can edit. Rules have no loops, so they check the number of sec
 Firestore bills each document that the rules read. The rules make the checks that need no read first. A listed account
 costs one read for each request, and other accounts cost two.
 
+## Login
+
+A build has one of three login modes. `apps/web/vite.config.ts` reads the mode from the build variables:
+
+| Variables                                                                                                    | Mode                                       |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+| None                                                                                                         | No login, HTTP API                         |
+| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` | Google login, Firestore                    |
+| The emulator variables of `make dev`                                                                         | Google login, Firestore, and fake accounts |
+
+If only a part of a set has values, or if both sets have values, the build fails. Without this check, a mistake can
+publish a site without login or with the fake accounts. The app loads the Firebase code only in a mode with login.
+
+- The login uses a popup, because Safari blocks the storage that a redirect needs.
+- After the login, the app reads the access documents of the account. An account without access gets its own screen. A
+  network error gets a different screen, with a button to try again.
+- After a sign-out or an account change, each open tab reloads. Only a reload makes sure that no data of the earlier
+  account stays in memory. A network error or a failed refresh of the login token causes no reload.
+- With login, the `localStorage` keys of the selection, the open groups, and the open sections end with the user id. The
+  list removes unknown ids from these keys, so with a common key, one account changes the view of the other. The keys hold
+  only ids and stay after a sign-out.
+
+If a save reaches the server but its answer is lost, the next save finds a conflict with the first one. The edits stay on
+the screen.
+
 ## Firestore store
 
-The store in `apps/web/src/firestore-api.ts` is for the same later version. It uses Firestore Lite, the small Firestore
+The store in `apps/web/src/firestore-api.ts` is for the version with login. It uses Firestore Lite, the small Firestore
 library with no cache and no live updates. If there is no network, a call fails, and the user sees the reason.
 
 The free plan has a daily limit for reads, so the store keeps the loaded traces in memory:

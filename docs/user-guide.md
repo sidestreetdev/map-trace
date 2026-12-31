@@ -2,6 +2,21 @@
 
 How to draw, show, group, sort and divide traces. Back to the [README](../README.md).
 
+## Log in
+
+This section is only for the version with login.
+
+1. Click "Log in with Google" and select your account. If the browser blocks the login window, allow pop-ups for the site.
+2. If the app says that your account does not have access, ask an admin to add your address. Then reload the page.
+
+To sign out, click "Sign out" above the list. This also signs you out in all other tabs of the browser. Those tabs lose
+their unsaved changes. In the tab where you click, the app asks before it discards unsaved changes.
+
+If you open a trace, and it is saved in a different tab or by a different person, your next save fails. Your changes stay
+on the screen until you discard them.
+
+If the stored data of a trace is damaged, a box above the list shows its name. The owner can delete it there.
+
 ## Draw and edit a trace
 
 1. Click "New trace" and type a name.
@@ -56,7 +71,8 @@ more than 0.01 ac, the line also shows the sum, for example `41.8 ac (58.3 ac su
 cover the same ground, so the covered area counts it once when you select both. Open traces add to the distance but
 not to the area. If no selected trace is closed, the line shows no acres.
 
-The app keeps the selection in `localStorage` (key `map-trace.selection`). Thus the selection stays when you open a
+The app keeps the selection in `localStorage` (key `map-trace.selection`). In the version with login, the keys of the selection, the open groups, and the open sections
+also contain your user id. Thus the selection stays when you open a
 trace in the editor, when you go back, and when you reload the page. Each browser has its own selection.
 
 The color is part of the trace and is stored in the database. Thus all browsers show the same color. A new trace gets
