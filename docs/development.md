@@ -101,7 +101,7 @@ An editor needs the packages on your computer to show type hints. This is option
 
 `make site` builds the web app as static files in `dist/`. `make test-site` opens these files in a browser, from a
 server with no special rules. If one of the four variables is missing or empty, the build stops. A site without them
-has no login. For a local build, use false values:
+has no login. If an emulator variable of `make dev` is set, the build also stops. The test expects these false values:
 
 ```sh
 export VITE_FIREBASE_API_KEY=fake-api-key VITE_FIREBASE_AUTH_DOMAIN=login.example.com

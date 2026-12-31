@@ -20,6 +20,7 @@ E2E_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-e2e -f compose.yaml -f compo
 AS_HOST_USER = --user "$$(id -u):$$(id -g)"
 
 SITE_VARIABLES := VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_APP_ID
+EMULATOR_VARIABLES := VITE_AUTH_EMULATOR_URL VITE_FIRESTORE_EMULATOR_HOST VITE_FIRESTORE_EMULATOR_PORT
 
 .PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login site test-site dev dev-down dev-clean lint fmt clean
 
@@ -87,7 +88,8 @@ e2e-login: ## Run Playwright tests of the version with login, against temporary 
 	  && $(E2E_LOGIN_COMPOSE) run --rm --build $(AS_HOST_USER) e2e-login
 
 # Without the four variables, Vite builds a site that has no login. The variables go to the container by name only, so
-# that no value is in a command or a log.
+# that no value is in a command or a log. The emulator variables also go in, because the Vite configuration then stops the
+# build if one is set. Without them, the build ignores the mistake.
 site: ## Build the static site into dist/ (needs the four VITE_FIREBASE_ variables)
 	@missing=0; \
 	for name in $(SITE_VARIABLES); do \
@@ -95,13 +97,13 @@ site: ## Build the static site into dist/ (needs the four VITE_FIREBASE_ variabl
 	done; \
 	exit $$missing
 	@mkdir -p dist
-	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) $(addprefix -e ,$(SITE_VARIABLES)) \
+	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) $(addprefix -e ,$(SITE_VARIABLES) $(EMULATOR_VARIABLES)) \
 	  -v "$(CURDIR)/dist:/site" -w /app/apps/web tools \
 	  npx vite build --configLoader native --outDir /site --emptyOutDir
 
 test-site: ## Test the static site in dist/ (run make site first)
 	@test -f dist/index.html || { echo "make test-site: dist/ has no site. Run make site first." >&2; exit 1; }
-	@mkdir -p test-results
+	@mkdir -p test-results/site
 	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) test-site
 
 lint: ## Lint, format check, and type check

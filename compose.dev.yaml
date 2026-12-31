@@ -55,6 +55,7 @@ services:
 
   # Tests of the static site that make site builds. The server and the browser are in the same container.
   test-site:
+    image: ${COMPOSE_PROJECT_NAME}-e2e
     profiles: [test]
     build:
       context: .
@@ -70,7 +71,7 @@ services:
       HOME: /tmp
     volumes:
       - ./dist:/app/dist:ro
-      - ./test-results:/app/test-results
+      - ./test-results/site:/app/test-results
 
   emulators:
     <<: *firebase

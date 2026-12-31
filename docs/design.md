@@ -50,7 +50,7 @@ GitHub Pages has no server rules. The differences from nginx are small:
   10 minutes to show. In that time, an old page can ask for a script that no longer exists. A later reload corrects
   this.
 - An unknown path gives a 404 page, not the app. The app uses only the path `/` with a `#` route, so its links work.
-- Pages has no `/api` proxy. The published site needs the Firestore store.
+- Pages has no `/api` proxy. The published site does not need one, because it uses [Google login and Firestore](#login).
 
 ## Access model
 
