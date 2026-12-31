@@ -89,8 +89,10 @@ A client of these rules must do the following:
 `createFirestoreApi` in `apps/web/src/firestore-api.ts` gives the same calls as the HTTP `api` object. The interface
 `TraceApi` in `apps/web/src/api.ts` names them. The app still uses the HTTP version.
 
-- If a different tab, device, or person saved the trace first, `update` fails with a `TraceConflictError`.
-- `skippedTraceIds()` gives the ids of the traces that the list leaves out because their stored data is bad.
+- `update` takes the version that the user opened. If a different tab, device, or person saved the trace after that,
+  `update` fails with a `TraceConflictError`.
+- `damagedTraces()` gives the traces that the list leaves out because their stored data is damaged. The owner can delete
+  them with `remove`.
 - Each `Error` has a message for the user.
 
 [Design choices](design.md#firestore-store) says when the store reads from Firestore again.

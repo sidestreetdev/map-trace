@@ -83,15 +83,14 @@ The free plan has a daily limit for reads, so the store keeps the loaded traces 
 
 - The first call loads all traces that the person can see, their groups, and their order.
 - `list` and `groups` load everything again after 5 minutes.
-- `get` reads the one trace again after 30 seconds, so the user does not start to edit an old version. The app calls
-  `get` twice when it opens a trace. The second call does not read the trace again, because a newer version must not
-  replace the opened one unseen.
+- `get` reads the one trace again after 30 seconds, so the user does not start to edit an old version.
 - An unknown trace id and a rejected change also cause a load.
 - A document is parsed again only if its version changed.
 
-A save sends the version that the user opened, plus 1. The rules give the same error for a version conflict, a missing
+Each trace that the store gives has a version. The editor keeps the version that the user opened and gives it to the
+save, which sends this version plus 1. Thus a later read of the trace cannot hide a conflict. The rules give the same error for a version conflict, a missing
 role, and a deleted trace. After this error, the store loads the list again and compares it to find the reason. A color
-change in the same tab does not cause a conflict with an open trace. A color change in a different tab does.
+change in a different tab also causes a conflict.
 
 Changes of the order and the groups run in transactions, so two tabs do not lose the changes of each other. If both
 tabs change the order, the last one wins.

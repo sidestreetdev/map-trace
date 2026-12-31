@@ -10,7 +10,7 @@ import {
   samePoint,
   traceDistanceM,
 } from "@map-trace/geo";
-import { api, type Section, type Trace, type TraceGroup, type TraceSummary } from "./api.ts";
+import { api, type SavedTrace, type Section, type Trace, type TraceGroup, type TraceSummary } from "./api.ts";
 import {
   acceptsNewPoints,
   addPoint,
@@ -75,7 +75,8 @@ const SNAP_TOLERANCE_PX = 12;
 const SUMMED_DISTANCE_MIN_DIFF_M = 0.3048;
 
 interface EditState {
-  id: string | null;
+  /** The trace as the user opened it or saved it last. Null for a new trace. */
+  saved: Pick<SavedTrace, "id" | "version"> | null;
   name: string;
   draft: Draft;
   history: Draft[];
@@ -349,7 +350,7 @@ function shownItems(colorOf: (t: TraceSummary) => string = (t) => t.color): Show
   for (const t of summaries) {
     const full = pathCache.get(t.id);
     // The editor draws the trace it has open.
-    if (!isShown(t) || !full || t.id === edit?.id) continue;
+    if (!isShown(t) || !full || t.id === edit?.saved?.id) continue;
     const color = colorOf(t);
     const traceSelected = selected.has(t.id);
     if (traceSelected) {
@@ -406,15 +407,15 @@ async function route() {
   const hash = location.hash || "#/";
   const m = hash.match(/^#\/trace\/([0-9a-f-]+)$/);
   if (hash === "#/new") {
-    startEdit(null, "Untitled trace", UNSAVED_COLOR, emptyDraft());
+    startEdit(null);
     showSelection(false);
   } else if (m?.[1]) {
     const id = m[1];
-    if (edit?.id === id) return;
+    if (edit?.saved?.id === id) return;
     panel.innerHTML = `<p class="muted">Loading trace…</p>`;
     try {
       const t = await api.get(id);
-      startEdit(t.id, t.name, t.color, { ...emptyDraft(), paths: t.paths, dividers: t.dividers }, t.sections);
+      startEdit(t);
       traceMap.fitTo(t.paths);
       showSelection(false);
     } catch (err) {
@@ -435,7 +436,7 @@ function go(hash: string) {
 }
 
 window.addEventListener("hashchange", () => {
-  if (edit && location.hash === `#/trace/${edit.id}`) return;
+  if (edit && location.hash === `#/trace/${edit.saved?.id}`) return;
   route();
 });
 
@@ -1096,15 +1097,25 @@ function toSectionDrafts(sections: Section[]): SectionDraft[] {
   return sections.map((s) => ({ key: s.id, id: s.id, name: s.name, anchor: s.anchor }));
 }
 
+const NEW_TRACE = {
+  name: "Untitled trace",
+  color: UNSAVED_COLOR,
+  paths: [],
+  dividers: [],
+  sections: [],
+} satisfies Partial<Trace>;
+
 let sectionKeyCounter = 0;
 const newSectionKey = () => `new-${++sectionKeyCounter}`;
 
-function startEdit(id: string | null, name: string, color: string, draft: Draft, sections: Section[] = []) {
+/** Opens the editor for a saved trace, or for a new one. */
+function startEdit(trace: SavedTrace | null) {
+  const { name, color, paths, dividers, sections } = trace ?? NEW_TRACE;
   traceMap.setEditColor(color);
   edit = {
-    id,
+    saved: trace && { id: trace.id, version: trace.version },
     name,
-    draft,
+    draft: { ...emptyDraft(), paths, dividers },
     history: [],
     selected: null,
     addingDivider: false,
@@ -1123,7 +1134,7 @@ function startEdit(id: string | null, name: string, color: string, draft: Draft,
   panel.innerHTML = `
     <header class="bar">
       <button data-testid="back" class="link">&larr; All traces</button>
-      <h1>${id ? "Edit trace" : "New trace"}</h1>
+      <h1>${trace ? "Edit trace" : "New trace"}</h1>
     </header>
     <label class="field">Name <input data-testid="trace-name" maxlength="200" autocomplete="off" /></label>
     <section class="stats" aria-live="polite">
@@ -1179,7 +1190,7 @@ function startEdit(id: string | null, name: string, color: string, draft: Draft,
     edit.dirty = true;
     render();
   };
-  if (!id) nameInput.select();
+  if (!trace) nameInput.select();
   $<HTMLButtonElement>("[data-testid=back]").onclick = () => go("#/");
   $<HTMLButtonElement>("[data-testid=finish-path]").onclick = () => edit && change(finishActive(edit.draft));
   $<HTMLButtonElement>("[data-testid=add-divider]").onclick = () => {
@@ -1398,9 +1409,9 @@ function render() {
   $("[data-testid=error]").textContent = edit.error ?? "";
   const save = $<HTMLButtonElement>("[data-testid=save]");
   save.disabled = edit.saving;
-  save.textContent = edit.saving ? "Saving…" : edit.dirty || !edit.id ? "Save" : "Saved";
+  save.textContent = edit.saving ? "Saving…" : edit.dirty || !edit.saved ? "Save" : "Saved";
   const del = $<HTMLButtonElement>("[data-testid=delete-trace]");
-  del.hidden = edit.id === null;
+  del.hidden = edit.saved === null;
   del.textContent = edit.confirmDelete ? "Click again to delete" : "Delete trace";
   $("[data-testid=confirm-leave]").hidden = edit.confirmLeave === null;
   $("[data-testid=confirm-remove]").hidden = !edit.confirmRemove;
@@ -1451,8 +1462,8 @@ async function save(confirmed: boolean) {
     })),
   };
   try {
-    const t = current.id ? await api.update(current.id, body) : await api.create(body);
-    current.id = t.id;
+    const t = current.saved ? await api.update(current.saved, body) : await api.create(body);
+    current.saved = { id: t.id, version: t.version };
     current.sections = toSectionDrafts(t.sections);
     if (edit === current) traceMap.setEditColor(t.color);
     current.dirty = false;
@@ -1470,14 +1481,14 @@ async function save(confirmed: boolean) {
 }
 
 async function removeTrace() {
-  if (!edit?.id) return;
+  if (!edit?.saved) return;
   if (!edit.confirmDelete) {
     edit.confirmDelete = true;
     render();
     return;
   }
   try {
-    await api.remove(edit.id);
+    await api.remove(edit.saved.id);
     edit.dirty = false;
     location.hash = "#/";
   } catch (err) {

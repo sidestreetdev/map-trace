@@ -3,12 +3,13 @@ import { connectFirestoreEmulator, getFirestore, setLogLevel } from "firebase/fi
 import { afterEach, beforeEach, vi } from "vitest";
 import testConfig from "../../../packages/firestore/firebase.test.json" with { type: "json" };
 import { emailOf, useRulesTestContext } from "../../../packages/firestore/test/environment.ts";
-import { createFirestoreApi, type FirestoreApi } from "../src/firestore-api.ts";
+import type { TraceApi } from "../src/api.ts";
+import { createFirestoreApi } from "../src/firestore-api.ts";
 
 export interface StoreTestContext
   extends Pick<ReturnType<typeof useRulesTestContext>, "seedDocument" | "readDocument"> {
   /** The store in a new tab of the account `name`. The user id is `name`. */
-  openTab: (name: string, options?: { email?: string }) => FirestoreApi;
+  openTab: (name: string, options?: { email?: string }) => TraceApi;
   /** The number of requests to Firestore that `work` sends. */
   countRequests: (work: () => Promise<unknown>) => Promise<number>;
   /** Moves the clock of every tab. */

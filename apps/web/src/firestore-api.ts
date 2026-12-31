@@ -36,25 +36,23 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore/lite";
-import type { SelectionSummary, Trace, TraceApi, TraceGroup, TraceInput, TraceSummary } from "./api.ts";
-import {
-  isRejection,
-  REJECTED_MESSAGE,
-  TraceConflictError,
-  TraceStoreError,
-  toUserError,
-} from "./firestore-errors.ts";
+import type {
+  DamagedTrace,
+  SavedTrace,
+  SelectionSummary,
+  TraceApi,
+  TraceGroup,
+  TraceInput,
+  TraceSummary,
+} from "./api.ts";
+import { isRejection, REJECTED_MESSAGE, toUserError } from "./firestore-errors.ts";
+import { TraceConflictError, TraceStoreError } from "./store-errors.ts";
 
 const SECOND_MS = 1000;
 /** `list` and `groups` read everything again after this time. */
 export const LIST_MAX_AGE_MS = 300 * SECOND_MS;
 /** `get` reads the trace again after this time, so the user does not start to edit an old version. */
 export const TRACE_MAX_AGE_MS = 30 * SECOND_MS;
-/**
- * The app calls `get` a second time directly after it opens a trace, to draw the selection. That call must not give a
- * newer version than the one in the editor, because the next save would then replace the newer version.
- */
-const REPEATED_GET_MAX_AGE_MS = 2 * TRACE_MAX_AGE_MS;
 
 const TRACE_NOT_FOUND = "Trace not found";
 const GROUP_NOT_FOUND = "Group not found";
@@ -66,22 +64,12 @@ export interface FirestoreApiOptions {
   now?: () => number;
 }
 
-export interface FirestoreApi extends TraceApi {
-  /** The ids of the traces that the list leaves out because their stored data is bad. */
-  skippedTraceIds(): string[];
-}
-
 interface CachedTrace {
-  /** As stored. It can be anything in a bad document. */
-  version: unknown;
-  /** Null for a bad document. */
+  /** As stored. In a damaged document, each value can be anything. */
+  stored: { version: unknown; owner: unknown; name: unknown };
+  /** Null for a damaged document. */
   trace: LoadedTrace | null;
   readAt: number;
-}
-
-interface OpenedTrace {
-  version: number;
-  openedAt: number;
 }
 
 enum TraceAction {
@@ -118,7 +106,7 @@ function readUserView(snapshot: DocumentSnapshot): UserView {
 const keepGroups = (view: UserView, isKept: (traceId: string, groupId: string) => boolean) =>
   Object.fromEntries(Object.entries(view.groupOf).filter(([traceId, groupId]) => isKept(traceId, groupId)));
 
-class FirestoreTraceStore implements FirestoreApi {
+class FirestoreTraceStore implements TraceApi {
   readonly #db: Firestore;
   readonly #uid: string;
   readonly #email: string;
@@ -128,7 +116,6 @@ class FirestoreTraceStore implements FirestoreApi {
   #traces = new Map<string, CachedTrace>();
   #groups = new Map<string, LoadedGroup>();
   #view: UserView = { order: [], groupOf: {} };
-  readonly #opened = new Map<string, OpenedTrace>();
   #lastTask: Promise<unknown> = Promise.resolve();
 
   constructor({ db, user, now = Date.now }: FirestoreApiOptions) {
@@ -160,15 +147,11 @@ class FirestoreTraceStore implements FirestoreApi {
     });
   }
 
-  async get(id: string): Promise<Trace> {
+  async get(id: string): Promise<SavedTrace> {
     await this.#runInTurn(() => this.#requireTrace(id));
     // Not in turn, so the app can read many selected traces at the same time.
     if (!this.#isFreshEnoughToOpen(id)) await this.#readTraceAgain(id);
-    return this.#runInTurn(async () => {
-      const trace = await this.#requireTrace(id);
-      this.#markOpened(id, trace.version);
-      return this.#toAppTrace(id, trace);
-    });
+    return this.#runInTurn(async () => this.#toAppTrace(id, await this.#requireTrace(id)));
   }
 
   summarize(ids: string[]): Promise<SelectionSummary> {
@@ -181,13 +164,19 @@ class FirestoreTraceStore implements FirestoreApi {
     });
   }
 
-  skippedTraceIds(): string[] {
-    return [...this.#traces].flatMap(([id, { trace }]) => (trace ? [] : [id]));
+  damagedTraces(): DamagedTrace[] {
+    return [...this.#traces]
+      .filter(([, { trace }]) => trace === null)
+      .map(([id, { stored }]) => ({
+        id,
+        name: typeof stored.name === "string" && stored.name !== "" ? stored.name : null,
+        isOwned: stored.owner === this.#uid,
+      }));
   }
 
   // ---------- Changes of traces ----------
 
-  create(input: TraceInput): Promise<Trace> {
+  create(input: TraceInput): Promise<SavedTrace> {
     return this.#runInTurn(async () => {
       await this.#loadIfOlderThan(Number.POSITIVE_INFINITY);
       const usedColors = this.#listLoaded().map(([, trace]) => trace.color);
@@ -207,15 +196,16 @@ class FirestoreTraceStore implements FirestoreApi {
       const savedAt = await this.#readServerTime(this.#traceRef(id), "createdAt");
       const trace = { ...content, ...access, version, createdAt: savedAt, updatedAt: savedAt };
       this.#remember(id, trace);
-      this.#markOpened(id, version);
       return this.#toAppTrace(id, trace);
     });
   }
 
-  update(id: string, input: TraceInput): Promise<Trace> {
+  update(
+    { id, version: openedVersion }: Pick<SavedTrace, "id" | "version">,
+    input: TraceInput,
+  ): Promise<SavedTrace> {
     return this.#runInTurn(async () => {
       const saved = await this.#requireTrace(id);
-      const openedVersion = this.#opened.get(id)?.version ?? saved.version;
       if (saved.version !== openedVersion) throw new TraceConflictError();
       const content = buildTraceUpdate(structuredClone(input), { saved });
       const version = openedVersion + 1;
@@ -231,7 +221,6 @@ class FirestoreTraceStore implements FirestoreApi {
       const updatedAt = await this.#readServerTime(this.#traceRef(id), "updatedAt", version);
       const trace = { ...saved, ...content, version, updatedAt };
       this.#remember(id, trace);
-      this.#markOpened(id, version);
       return this.#toAppTrace(id, trace);
     });
   }
@@ -252,17 +241,13 @@ class FirestoreTraceStore implements FirestoreApi {
       );
       const trace = { ...before, color: color.toLowerCase(), version: before.version + 1 };
       this.#remember(id, trace);
-      // The new color replaces no edit, so a trace that is open in this tab can still be saved. If a different save
-      // came first, the opened version is older than `before`, and the conflict stays.
-      const opened = this.#opened.get(id);
-      if (opened?.version === before.version) opened.version = trace.version;
       return this.#toAppSummary(id, trace);
     });
   }
 
   remove(id: string): Promise<void> {
     return this.#runInTurn(async () => {
-      await this.#requireTrace(id);
+      await this.#requireCached(id);
       this.#view = await this.#transact(
         async (transaction) => {
           const view = readUserView(await this.#getIn(transaction, this.#userRef()));
@@ -276,7 +261,6 @@ class FirestoreTraceStore implements FirestoreApi {
         { id, action: TraceAction.Delete },
       );
       this.#traces.delete(id);
-      this.#opened.delete(id);
     });
   }
 
@@ -408,19 +392,15 @@ class FirestoreTraceStore implements FirestoreApi {
   #parseIfChanged(id: string, snapshot: DocumentSnapshot): CachedTrace {
     const readAt = this.#now();
     const data = snapshot.data();
-    const version: unknown = data?.version;
+    const stored = { version: data?.version, owner: data?.owner, name: data?.name };
     const cached = this.#traces.get(id);
-    if (cached && cached.version === version) return { ...cached, readAt };
-    return { version, trace: parseOrNull(() => parseStoredTrace(data, id)), readAt };
+    if (cached && cached.stored.version === stored.version) return { ...cached, readAt };
+    return { stored, trace: parseOrNull(() => parseStoredTrace(data, id)), readAt };
   }
 
   #isFreshEnoughToOpen(id: string): boolean {
-    const now = this.#now();
-    const opened = this.#opened.get(id);
-    const isRepeated = opened !== undefined && now - opened.openedAt <= TRACE_MAX_AGE_MS;
-    const maxAgeMs = isRepeated ? REPEATED_GET_MAX_AGE_MS : TRACE_MAX_AGE_MS;
     const cached = this.#traces.get(id);
-    return cached !== undefined && now - cached.readAt <= maxAgeMs;
+    return cached !== undefined && this.#now() - cached.readAt <= TRACE_MAX_AGE_MS;
   }
 
   async #readTraceAgain(id: string): Promise<void> {
@@ -437,25 +417,26 @@ class FirestoreTraceStore implements FirestoreApi {
     }
   }
 
-  /** The trace from memory. An unknown id can belong to a new trace, so it causes a load. */
-  async #requireTrace(id: string): Promise<LoadedTrace> {
+  /** The trace from memory, also a damaged one. An unknown id can belong to a new trace, so it causes a load. */
+  async #requireCached(id: string): Promise<CachedTrace> {
     if (!this.#traces.has(id)) await this.#load();
     const cached = this.#traces.get(id);
     if (!cached) throw new TraceStoreError(TRACE_NOT_FOUND);
-    if (!cached.trace) throw this.#badDataError();
-    return cached.trace;
+    return cached;
   }
 
-  #badDataError() {
-    return new TraceStoreError("The stored data of this trace is damaged.");
+  async #requireTrace(id: string): Promise<LoadedTrace> {
+    const { trace } = await this.#requireCached(id);
+    if (!trace) throw this.#badDataError();
+    return trace;
+  }
+
+  #badDataError(options?: ErrorOptions) {
+    return new TraceStoreError("The stored data of this trace is damaged.", options);
   }
 
   #remember(id: string, trace: LoadedTrace): void {
-    this.#traces.set(id, { version: trace.version, trace, readAt: this.#now() });
-  }
-
-  #markOpened(id: string, version: number): void {
-    this.#opened.set(id, { version, openedAt: this.#now() });
+    this.#traces.set(id, { stored: trace, trace, readAt: this.#now() });
   }
 
   #listLoaded(): [string, LoadedTrace][] {
@@ -471,8 +452,9 @@ class FirestoreTraceStore implements FirestoreApi {
   }
 
   /** A copy, because the editor changes the points in place. */
-  #toAppTrace(id: string, trace: LoadedTrace): Trace {
-    return structuredClone(toTrace(id, trace, this.#placeTraces().get(id) as TracePlacement));
+  #toAppTrace(id: string, trace: LoadedTrace): SavedTrace {
+    const placement = this.#placeTraces().get(id) as TracePlacement;
+    return structuredClone({ ...toTrace(id, trace, placement), version: trace.version });
   }
 
   #toAppSummary(id: string, trace: LoadedTrace): TraceSummary {
@@ -528,11 +510,13 @@ class FirestoreTraceStore implements FirestoreApi {
     }
     if (!attempt) return new TraceStoreError(REJECTED_MESSAGE, options);
     const { id, action, openedVersion } = attempt;
-    const trace = this.#traces.get(id)?.trace;
-    if (!trace) return new TraceStoreError(TRACE_NOT_FOUND, options);
-    if (action === TraceAction.Delete && trace.owner !== this.#uid) {
+    const cached = this.#traces.get(id);
+    if (!cached) return new TraceStoreError(TRACE_NOT_FOUND, options);
+    if (action === TraceAction.Delete && cached.stored.owner !== this.#uid) {
       return new TraceStoreError("Only the owner can delete this trace.", options);
     }
+    const { trace } = cached;
+    if (!trace) return this.#badDataError(options);
     if (action === TraceAction.Edit && !this.#canEdit(trace)) {
       return new TraceStoreError("You can view this trace, but you cannot change it.", options);
     }
@@ -563,6 +547,6 @@ class FirestoreTraceStore implements FirestoreApi {
 }
 
 /** Keeps traces in Firestore, for one logged-in user. Creates no connection until the first call. */
-export function createFirestoreApi(options: FirestoreApiOptions): FirestoreApi {
+export function createFirestoreApi(options: FirestoreApiOptions): TraceApi {
   return new FirestoreTraceStore(options);
 }

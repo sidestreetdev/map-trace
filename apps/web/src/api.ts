@@ -15,17 +15,36 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
   return (res.status === 204 ? undefined : await res.json()) as T;
 }
 
+/** A trace as it was at one save. */
+export interface SavedTrace extends Trace {
+  /** Each save changes it, so the store can tell if somebody else saved the trace in the meantime. */
+  version: number;
+}
+
+/** A trace that the list leaves out, because its stored data is damaged. */
+export interface DamagedTrace {
+  id: string;
+  /** Null if the name is damaged too. */
+  name: string | null;
+  /** Only the owner can delete a trace. */
+  isOwned: boolean;
+}
+
 /** The calls that the app makes to its trace store. A rejected promise has a message for the user. */
 export interface TraceApi {
   list(): Promise<TraceSummary[]>;
-  get(id: string): Promise<Trace>;
-  create(trace: TraceInput): Promise<Trace>;
-  update(id: string, trace: TraceInput): Promise<Trace>;
+  /** The traces that the last `list` left out. */
+  damagedTraces(): DamagedTrace[];
+  get(id: string): Promise<SavedTrace>;
+  create(trace: TraceInput): Promise<SavedTrace>;
+  /** `opened` is the trace that the user started to edit. A newer saved version causes a TraceConflictError. */
+  update(opened: Pick<SavedTrace, "id" | "version">, trace: TraceInput): Promise<SavedTrace>;
   setColor(id: string, color: string): Promise<TraceSummary>;
   /** The ids can name traces and sections. An id that matches nothing is ignored. */
   summarize(ids: string[]): Promise<SelectionSummary>;
   /** Takes every trace id of the list, top first. */
   reorder(ids: string[]): Promise<void>;
+  /** Also deletes a damaged trace. */
   remove(id: string): Promise<void>;
   setGroup(id: string, groupId: string | null): Promise<TraceSummary>;
   groups(): Promise<TraceGroup[]>;
@@ -35,11 +54,19 @@ export interface TraceApi {
   removeGroup(id: string): Promise<void>;
 }
 
+/** The HTTP API has no versions. The last save wins. */
+const HTTP_VERSION = 0;
+
+async function callForTrace(method: string, url: string, body?: unknown): Promise<SavedTrace> {
+  return { ...(await call<Trace>(method, url, body)), version: HTTP_VERSION };
+}
+
 export const api: TraceApi = {
   list: () => call<TraceSummary[]>("GET", "/api/traces"),
-  get: (id: string) => call<Trace>("GET", `/api/traces/${id}`),
-  create: (trace: TraceInput) => call<Trace>("POST", "/api/traces", trace),
-  update: (id: string, trace: TraceInput) => call<Trace>("PUT", `/api/traces/${id}`, trace),
+  damagedTraces: () => [],
+  get: (id) => callForTrace("GET", `/api/traces/${id}`),
+  create: (trace) => callForTrace("POST", "/api/traces", trace),
+  update: ({ id }, trace) => callForTrace("PUT", `/api/traces/${id}`, trace),
   setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
   summarize: (ids: string[]) => call<SelectionSummary>("POST", "/api/traces/summary", { ids }),
   reorder: (ids: string[]) => call<void>("PUT", "/api/traces/order", { ids }),
