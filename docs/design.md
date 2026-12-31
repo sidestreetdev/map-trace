@@ -38,6 +38,20 @@ its types.
 
 The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/postgis` image has no arm64 build.
 
+## GitHub Pages
+
+The publish workflow calls the CI workflow and waits for it. The checks and the publish step are thus one run of one
+commit, and a failed check stops the publish. Only one run is active at a time. If a newer push arrives, it replaces a
+run that still waits. The replaced commit then has no CI result of its own.
+
+GitHub Pages has no server rules. The differences from nginx are small:
+
+- The browser keeps each file for 10 minutes. After that, it asks Pages for a newer file. A new version can thus take
+  10 minutes to show. In that time, an old page can ask for a script that no longer exists. A later reload corrects
+  this.
+- An unknown path gives a 404 page, not the app. The app uses only the path `/` with a `#` route, so its links work.
+- Pages has no `/api` proxy. The published site does not need one, because it uses [Google login and Firestore](#login).
+
 ## Access model
 
 This model is for the version with login, which keeps traces in Firestore. `make up` starts the version without login.

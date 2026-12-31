@@ -97,6 +97,42 @@ your saved traces.
 An editor needs the packages on your computer to show type hints. This is optional: install Node.js 24, and run
 `npm install`. The containers do not use this `node_modules` folder.
 
+## Build the static site
+
+`make site` builds the web app as static files in `dist/`. `make test-site` opens these files in a browser, from a
+server with no special rules. If one of the four variables is missing or empty, the build stops. A site without them
+has no login. If an emulator variable of `make dev` is set, the build also stops. The test expects these false values:
+
+```sh
+export VITE_FIREBASE_API_KEY=fake-api-key VITE_FIREBASE_AUTH_DOMAIN=login.example.com
+export VITE_FIREBASE_PROJECT_ID=demo-map-trace VITE_FIREBASE_APP_ID=fake-app-id
+make site
+make test-site
+```
+
+## Publish to GitHub Pages
+
+The workflow `.github/workflows/pages.yml` publishes each push to `main`. To publish again, start the workflow manually
+on `main`. The workflow runs all CI checks first. If a check fails, it does not publish.
+
+Before this workflow merges to `main`, a person with admin access to the repository must do these steps. If a step is
+missing, the first run fails.
+
+1. On the Pages page of the repository settings, select "GitHub Actions" as the source.
+2. Add these repository secrets. The values come from the web app of the Firebase project:
+
+| Secret                 | Variable of the build       |
+| ---------------------- | --------------------------- |
+| `FIREBASE_API_KEY`     | `VITE_FIREBASE_API_KEY`     |
+| `FIREBASE_AUTH_DOMAIN` | `VITE_FIREBASE_AUTH_DOMAIN` |
+| `FIREBASE_PROJECT_ID`  | `VITE_FIREBASE_PROJECT_ID`  |
+| `FIREBASE_APP_ID`      | `VITE_FIREBASE_APP_ID`      |
+
+The site must be at the root of a domain, because its files use paths from the root. You set the domain on the same
+page.
+
+[Design choices](design.md#github-pages) gives the reasons and the cache behavior.
+
 ## Firestore rules
 
 A client of these rules must do the following:
@@ -130,5 +166,6 @@ apps/api            Fastify API, SQL migrations, integration tests
 apps/web            map UI, editor state, nginx configuration
 tools               image for tests, lint, format, and `make dev`
 db                  PostGIS database image
-e2e                 Playwright tests
+e2e                 Playwright tests of the app
+e2e-site            Playwright tests of the static site
 ```
