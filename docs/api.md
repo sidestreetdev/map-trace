@@ -53,11 +53,11 @@ reorder does not change `updatedAt`.
 
 All configuration comes from environment variables, so the images can run on any container host.
 
-| Variable            | Service | Default                                              |
-| ------------------- | ------- | ---------------------------------------------------- |
-| `DATABASE_URL`      | api     | (required)                                           |
-| `PORT`              | api     | `3000`                                               |
-| `API_UPSTREAM`      | web     | `http://api:3000`                                    |
-| `WEB_PORT`          | compose | `8080`                                               |
-| `DB_PORT`           | compose | `5433` (bound to 127.0.0.1, used by `make test-api`) |
-| `POSTGRES_PASSWORD` | compose | `maptrace`                                           |
+| Variable            | Service | Default                     |
+| ------------------- | ------- | --------------------------- |
+| `DATABASE_URL`      | api     | (required)                  |
+| `PORT`              | api     | `3000`                      |
+| `API_UPSTREAM`      | web     | `http://api:3000`           |
+| `WEB_PORT`          | compose | `8080`                      |
+| `DB_PORT`           | compose | `5433` (bound to 127.0.0.1) |
+| `POSTGRES_PASSWORD` | compose | `maptrace`                  |

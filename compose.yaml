@@ -9,7 +9,7 @@ services:
       POSTGRES_DB: maptrace
     volumes:
       - db-data:/var/lib/postgresql/data
-    # Published on localhost only, for `make test-api`.
+    # Published on localhost only, for a database client on the host.
     ports:
       - "127.0.0.1:${DB_PORT:-5433}:5432"
     healthcheck:

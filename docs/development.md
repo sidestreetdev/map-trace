@@ -1,51 +1,80 @@
 # Development
 
-How to test map-trace, run the emulators, and where the code lives. Back to the [README](../README.md).
+How to test and change map-trace, and where the code lives. Back to the [README](../README.md).
+
+You need only Docker with Docker Compose, and `make`. Node.js, Java, and the test browser are in containers.
 
 ## Test it
 
-You need Node.js 22 or later on your computer to run the tests. First run `make install` to install packages and the
-Playwright browser.
-
 ```sh
-make test      # unit tests: geo math, trace rules, sections, totals, stored form, editor, formats, sort
-make test-api  # API tests against PostGIS (starts the stack)
-make e2e       # Playwright tests in Chromium (starts the stack)
-make lint      # Biome and TypeScript checks
+make test        # unit tests: geo math, trace rules, sections, totals, stored form, editor, formats, sort
+make test-api    # API tests against a temporary PostGIS
+make test-rules  # Firestore security rule tests, with their own emulator
+make e2e         # Playwright tests in Chromium, against a temporary copy of the app
+make lint        # Biome and TypeScript checks
+make fmt         # format the source files and fix lint issues
 ```
 
-The security rule tests and the emulators need only Docker and `make`. See [Firestore rules and emulators](#firestore-rules-and-emulators).
+The first run builds the images and needs a network connection. Each later run builds again only what changed, so you
+never build an image yourself. The tests never use the traces that you save with `make up`.
+
+After the first run, all targets except `test-api` and `e2e` work offline. These two build the images of the app, and
+that build asks the registry for the base images.
+
+If a Playwright test fails, its screenshot and trace are in `test-results/`.
 
 The unit tests compare the math against fixed values from sources outside this code. Each value has a comment that names
 its source: the GeographicLib documentation, the WGS84 definition, or a one-time PostGIS query.
 
 The Playwright tests block the Esri tiles. They click by pixel on the map and read the numbers in the side panel,
-so they pass offline. They delete the traces that they make. The location tests set a fixed position and a
+so they need no satellite images. They delete the traces that they make. The location tests set a fixed position and a
 fixed permission state, so they need no real GPS.
 
-## Firestore rules and emulators
-
-The security rules protect data in Firestore, a hosted document database. The web app does not use Firestore yet. An
-emulator is a local copy of a Firebase service. The emulators use the project id `demo-map-trace`, which can never reach
-real data.
+## Run the development stack
 
 ```sh
-make test-rules      # security rule tests, in a container with their own emulator
-make emulators       # start the login and Firestore emulators
-make emulators-down  # stop the emulators and keep their data
+make dev        # start the web app and the emulators; open http://127.0.0.1:8081
+make dev-down   # stop them and keep the emulator data
+make dev-clean  # stop them and delete the emulator data
 ```
 
-These targets need only Docker and `make` on your computer. The first run builds an image and needs a network
-connection. Later runs work offline. If `package-lock.json` or `packages/firestore/Dockerfile` changes, run
-`make build-dev`.
+If you save a source file of the web app, `packages/core`, or `packages/geo`, the page reloads. If you change a
+dependency or a different file, run `make dev` again.
 
-The emulators listen only on your computer: login on port 9099 and Firestore on port 8085. To use other ports, run
-`make emulators AUTH_PORT=9100 FIRESTORE_PORT=8086`. To run the emulators of two worktrees at the same time, also set a
-different `COMPOSE_PROJECT_NAME` for each one.
+An emulator is a local copy of a Firebase service. `make dev` starts the emulators for login and for Firestore, a hosted
+document database. They use the project id `demo-map-trace`, which can never reach real data. The web app does not use
+them yet, so the page shows that it cannot load traces.
 
-A normal stop saves the data in a Docker volume, and the next start loads it. A hard kill, such as `docker kill`, loses
-the changes since the last start. The emulators start empty. The rule tests cannot change your saved data. To delete the
-data of the emulators, run `docker compose -f compose.dev.yaml down -v`.
+A normal stop saves the emulator data in a Docker volume, and the next start loads it. A hard kill, such as
+`docker kill`, loses the changes since the last start.
+
+All ports are on 127.0.0.1 only:
+
+| Variable         | Default | Service            | The web app gets                                               |
+| ---------------- | ------- | ------------------ | -------------------------------------------------------------- |
+| `DEV_WEB_PORT`   | `8081`  | Web app            |                                                                |
+| `AUTH_PORT`      | `9099`  | Login emulator     | `VITE_AUTH_EMULATOR_URL`                                       |
+| `FIRESTORE_PORT` | `8085`  | Firestore emulator | `VITE_FIRESTORE_EMULATOR_HOST`, `VITE_FIRESTORE_EMULATOR_PORT` |
+
+### Two worktrees at the same time
+
+Give the second worktree its own `DEV_PROJECT` for every target, and its own ports for `make dev`:
+
+```sh
+export DEV_PROJECT=map-trace-dev-two
+make test
+make dev DEV_WEB_PORT=8091 AUTH_PORT=9199 FIRESTORE_PORT=8185
+```
+
+The default of `DEV_PROJECT` is `map-trace-dev`. The name `map-trace` is not allowed, because that Compose project holds
+your saved traces.
+
+### Type hints in an editor
+
+An editor needs the packages on your computer to show type hints. This is optional: install Node.js 24, and run
+`npm install`. The containers do not use this `node_modules` folder.
+
+## Firestore rules
 
 A client of these rules must do the following:
 
@@ -62,6 +91,7 @@ packages/geo        geodesic math, closed-ring rule, divider rules, section face
 packages/firestore  security rules, rule tests, and emulators
 apps/api            Fastify API, SQL migrations, integration tests
 apps/web            map UI, editor state, nginx configuration
+tools               image for tests, lint, format, and `make dev`
 db                  PostGIS database image
 e2e                 Playwright tests
 ```

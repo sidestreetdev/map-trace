@@ -6,17 +6,21 @@ DB_PORT ?= 5433
 export WEB_PORT DB_PORT
 
 COMPOSE := docker compose
-DEV_COMPOSE := docker compose -f compose.dev.yaml
-TEST_DATABASE_URL ?= postgres://maptrace:maptrace@localhost:$(DB_PORT)/maptrace_test
 
-.PHONY: help install up down logs build ps test test-api test-rules e2e emulators emulators-down build-dev lint fmt clean
+# Development targets never use the project of the app. For a second worktree, set another DEV_PROJECT.
+APP_PROJECT := map-trace
+DEV_PROJECT ?= $(or $(COMPOSE_PROJECT_NAME),map-trace-dev)
+SAFE_DEV_PROJECT = $(if $(filter $(APP_PROJECT),$(DEV_PROJECT)),$(error DEV_PROJECT cannot be $(APP_PROJECT), because that project holds the saved traces),$(DEV_PROJECT))
+DEV_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT) -f compose.dev.yaml
+TEST_API_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-test-api -f compose.yaml -f compose.test.yaml
+E2E_COMPOSE = docker compose -p $(SAFE_DEV_PROJECT)-e2e -f compose.yaml -f compose.test.yaml
+# Files that a container writes to the source folder get the owner of the host user.
+AS_HOST_USER = --user "$$(id -u):$$(id -g)"
+
+.PHONY: help up down logs build ps test test-api test-rules e2e dev dev-down dev-clean lint fmt clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
-
-install: ## Install npm packages and the Playwright browser (for test, lint, e2e)
-	npm ci
-	npx playwright install chromium
 
 up: ## Build and start the app at http://localhost:WEB_PORT (default 8080)
 	$(COMPOSE) up -d --build --wait
@@ -34,38 +38,42 @@ ps: ## Show service status
 build: ## Build the container images
 	$(COMPOSE) build
 
-test: ## Run unit tests (geo math, closed-ring rule, formatting)
-	npx vitest run --project unit
+dev: ## Start the web app with live reload and the emulators (DEV_WEB_PORT, AUTH_PORT, FIRESTORE_PORT)
+	$(DEV_COMPOSE) up -d --build --wait
+	@echo "Web: http://$$($(DEV_COMPOSE) port web 5173)"
+	@echo "Login emulator: http://$$($(DEV_COMPOSE) port emulators 9099)"
+	@echo "Firestore emulator: http://$$($(DEV_COMPOSE) port emulators 8085)"
 
-test-api: up ## Run API integration tests against PostGIS from compose
-	$(COMPOSE) exec -T db psql -U maptrace -d maptrace -tAc \
-	  "SELECT 1 FROM pg_database WHERE datname = 'maptrace_test'" | grep -q 1 \
-	  || $(COMPOSE) exec -T db createdb -U maptrace maptrace_test
-	TEST_DATABASE_URL=$(TEST_DATABASE_URL) npx vitest run --project api
-
-test-rules: ## Run the Firestore security rule tests in a container
-	$(DEV_COMPOSE) run --rm test-rules
-
-emulators: ## Start the login and Firestore emulators (AUTH_PORT, FIRESTORE_PORT)
-	$(DEV_COMPOSE) up -d --wait emulators
-	@echo "Login: http://$$($(DEV_COMPOSE) port emulators 9099)"
-	@echo "Firestore: http://$$($(DEV_COMPOSE) port emulators 8085)"
-
-emulators-down: ## Stop the emulators (keeps their data)
+dev-down: ## Stop make dev (keeps the emulator data)
 	$(DEV_COMPOSE) down
 
-build-dev: ## Build the emulator image again, after a change of its Dockerfile or packages
-	$(DEV_COMPOSE) build emulators
+dev-clean: ## Stop make dev and DELETE the emulator data (keeps the saved traces of make up)
+	$(DEV_COMPOSE) down -v
 
-e2e: up ## Run Playwright tests in Chromium against the running app
-	BASE_URL=http://localhost:$(WEB_PORT) npx playwright test
+test: ## Run unit tests (geo math, closed-ring rule, formatting)
+	$(DEV_COMPOSE) run --rm --build tools npm test
+
+test-api: ## Run API integration tests against a temporary PostGIS
+	@trap '$(TEST_API_COMPOSE) down' EXIT; \
+	$(TEST_API_COMPOSE) up -d --build --wait db \
+	  && $(TEST_API_COMPOSE) run --rm --build test-api
+
+test-rules: ## Run the Firestore security rule tests
+	$(DEV_COMPOSE) run --rm --build test-rules
+
+e2e: ## Run Playwright tests in Chromium against a temporary copy of the app
+	@mkdir -p test-results
+	@trap '$(E2E_COMPOSE) down' EXIT; \
+	$(E2E_COMPOSE) up -d --build --wait web \
+	  && $(E2E_COMPOSE) run --rm --build $(AS_HOST_USER) e2e
 
 lint: ## Lint, format check, and type check
-	npx biome check .
-	npx tsc -b
+	$(DEV_COMPOSE) run --rm --build tools npm run lint
 
+# Biome comes from the image, because a node_modules folder of the host can hold a program for another system.
 fmt: ## Format and fix lint issues
-	npx biome check --write .
+	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) -v "$(CURDIR):/src" -w /src tools \
+	  /app/node_modules/.bin/biome check --write .
 
 clean: ## Stop the app and DELETE all saved traces (removes the DB volume)
 	$(COMPOSE) down -v
