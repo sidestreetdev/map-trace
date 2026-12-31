@@ -75,6 +75,18 @@ export async function reconnect(page: Page): Promise<void> {
   await page.unroute(/127\.0\.0\.1:(8185|9199)/);
 }
 
+/** The server denies the query for the traces, and permits all other requests. */
+export async function denyTraceQuery(page: Page): Promise<void> {
+  await page.route(/127\.0\.0\.1:8185.*:runQuery/, (route) => {
+    if (!route.request().postData()?.includes('"traces"')) return route.continue();
+    return route.fulfill({
+      status: 403,
+      headers: { "access-control-allow-origin": "*" },
+      json: [{ error: { code: 403, status: "PERMISSION_DENIED", message: "Denied by the test." } }],
+    });
+  });
+}
+
 /** Changes one text field of the only trace in the database, without the rules. */
 export async function patchOnlyTrace(
   request: APIRequestContext,

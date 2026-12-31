@@ -1,7 +1,9 @@
 import { expect } from "@playwright/test";
 import {
   createTrace,
+  denyTraceQuery,
   disconnect,
+  FIRESTORE_URL,
   Login,
   logIn,
   logInToList,
@@ -45,6 +47,26 @@ test("a user who loses the access while the app is open sees the no-access scree
   await page.clock.fastForward(HOUR_MS / 10);
   await page.getByTestId("back").click();
   await expect(page.getByTestId("no-access-screen")).toBeVisible();
+});
+
+// The access check and the trace query use different rules, so one can pass while the other fails.
+test("a denied trace query with permitted access shows an error and sends no more requests", async ({
+  page,
+}) => {
+  await denyTraceQuery(page);
+  let requestCount = 0;
+  page.on("request", (r) => {
+    if (r.url().startsWith(FIRESTORE_URL)) requestCount++;
+  });
+  await logIn(page, Login.User);
+  await expect(page.getByTestId("trace-list")).toContainText("Could not load traces");
+  await expect(page.getByTestId("no-access-screen")).toHaveCount(0);
+
+  const requestsAtError = requestCount;
+  const QUIET_MS = 2000; // A reload of the page takes less than one second here.
+  await page.waitForTimeout(QUIET_MS);
+  expect(requestCount).toBe(requestsAtError);
+  await expect(page.getByTestId("trace-list")).toContainText("Could not load traces");
 });
 
 // The test network has no internet, so the login window of Google cannot open.

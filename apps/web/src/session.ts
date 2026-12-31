@@ -5,6 +5,8 @@ export interface Account {
   email: string;
   /** Also reloads the page, so no data of the account stays in memory. */
   signOut(): Promise<void>;
+  /** Asks the server again. Throws an error with a message for the user if the server does not answer. */
+  hasAccess(): Promise<boolean>;
 }
 
 /** Where the traces are, and who uses them. */

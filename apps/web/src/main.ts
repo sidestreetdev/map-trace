@@ -473,6 +473,16 @@ function listError(message: string) {
   if (el) el.textContent = message;
 }
 
+/** True only if the server says so. If it does not answer, the access is not known. */
+async function isAccessLost(): Promise<boolean> {
+  if (!account) return false;
+  try {
+    return !(await account.hasAccess());
+  } catch {
+    return false;
+  }
+}
+
 async function showList(error?: string) {
   edit = null;
   traceMap.drawShapes([], [], "none");
@@ -523,10 +533,19 @@ async function showList(error?: string) {
   try {
     [traces, groupList] = await Promise.all([api.list(), api.groups()]);
   } catch (err) {
-    // The account lost its access while the page was open. After a reload, the app checks the access and says so.
-    if (err instanceof NoAccessError) return location.reload();
-    $("[data-testid=trace-list]").innerHTML =
-      `<li class="error">${esc(failureMessage("Could not load traces", err, "Reload the page to try again."))}</li>`;
+    // The page must not reload while the access check passes, because each reload then fails in the same way.
+    if (err instanceof NoAccessError && (await isAccessLost())) {
+      // After the reload, the app shows the screen for an account without access.
+      if (!edit) location.reload();
+      return;
+    }
+    const failed = panel.querySelector<HTMLElement>("[data-testid=trace-list]");
+    if (!failed) return;
+    const reason =
+      err instanceof NoAccessError ? new Error("The server denied the request for the list") : err;
+    failed.innerHTML = `<li class="error">${esc(
+      failureMessage("Could not load traces", reason, "Reload the page to try again."),
+    )}</li>`;
     return;
   }
   const list = panel.querySelector<HTMLElement>("[data-testid=trace-list]");

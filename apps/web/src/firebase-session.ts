@@ -11,11 +11,11 @@ import {
   signOut,
   type User,
 } from "firebase/auth";
-import { type Firestore, getFirestore } from "firebase/firestore/lite";
+import { getFirestore } from "firebase/firestore/lite";
 import { hasAppAccess } from "./access.ts";
 import { createFirestoreApi } from "./firestore-api.ts";
 import { toLoginMessage } from "./login-errors.ts";
-import type { Session } from "./session.ts";
+import type { Account, Session } from "./session.ts";
 import {
   closeScreen,
   type LoginChoice,
@@ -58,8 +58,8 @@ export async function openFirebaseSession(): Promise<Session> {
   const user = auth.currentUser ?? (await waitForLogin(auth, choices));
   reloadOnAccountChange(auth, user.uid);
   const email = user.email ?? "";
-  const account = { email, signOut: () => signOut(auth) };
-  await waitForAccess(db, user, account);
+  const account = { email, signOut: () => signOut(auth), hasAccess: () => hasAppAccess(db, user) };
+  await waitForAccess(account);
   closeScreen();
   return {
     api: createFirestoreApi({ db, user: { uid: user.uid, email } }),
@@ -103,14 +103,10 @@ function reloadOnAccountChange(auth: Auth, uid: string): void {
 }
 
 /** Never returns for an account without access. The person can only sign out or reload the page. */
-async function waitForAccess(
-  db: Firestore,
-  user: User,
-  account: NonNullable<Session["account"]>,
-): Promise<void> {
+async function waitForAccess(account: Account): Promise<void> {
   for (;;) {
     try {
-      if (await hasAppAccess(db, user)) return;
+      if (await account.hasAccess()) return;
     } catch (err) {
       await showRetry({ message: (err as Error).message, account });
       continue;
