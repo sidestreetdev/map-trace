@@ -1,5 +1,5 @@
 import { deleteApp, type FirebaseApp, initializeApp } from "firebase/app";
-import { connectFirestoreEmulator, getFirestore, setLogLevel } from "firebase/firestore/lite";
+import { connectFirestoreEmulator, type Firestore, getFirestore, setLogLevel } from "firebase/firestore/lite";
 import { afterEach, beforeEach, vi } from "vitest";
 import testConfig from "../../../packages/firestore/firebase.test.json" with { type: "json" };
 import { emailOf, useRulesTestContext } from "../../../packages/firestore/test/environment.ts";
@@ -10,6 +10,8 @@ export interface StoreTestContext
   extends Pick<ReturnType<typeof useRulesTestContext>, "seedDocument" | "readDocument"> {
   /** The store in a new tab of the account `name`. The user id is `name`. */
   openTab: (name: string, options?: { email?: string }) => TraceApi;
+  /** The database as the account `name` sees it in a new tab. */
+  openDatabase: (name: string, options?: { email?: string }) => Firestore;
   /** The number of requests to Firestore that `work` sends. */
   countRequests: (work: () => Promise<unknown>) => Promise<number>;
   /** Moves the clock of every tab. */
@@ -52,19 +54,27 @@ export function useStoreTestContext(): StoreTestContext {
     await Promise.all(apps.splice(0).map(deleteApp));
   });
 
+  const openDatabase: StoreTestContext["openDatabase"] = (name, { email = emailOf(name) } = {}) => {
+    const app = initializeApp({ projectId: "demo-map-trace" }, crypto.randomUUID());
+    apps.push(app);
+    const db = getFirestore(app);
+    const { host, port } = testConfig.emulators.firestore;
+    connectFirestoreEmulator(db, host, port, {
+      mockUserToken: { sub: name, email, email_verified: true },
+    });
+    return db;
+  };
+
   return {
     seedDocument,
     readDocument,
-    openTab: (name, { email = emailOf(name) } = {}) => {
-      const app = initializeApp({ projectId: "demo-map-trace" }, crypto.randomUUID());
-      apps.push(app);
-      const db = getFirestore(app);
-      const { host, port } = testConfig.emulators.firestore;
-      connectFirestoreEmulator(db, host, port, {
-        mockUserToken: { sub: name, email, email_verified: true },
-      });
-      return createFirestoreApi({ db, user: { uid: name, email }, now: () => Date.now() + clockOffsetMs });
-    },
+    openDatabase,
+    openTab: (name, { email = emailOf(name) } = {}) =>
+      createFirestoreApi({
+        db: openDatabase(name, { email }),
+        user: { uid: name, email },
+        now: () => Date.now() + clockOffsetMs,
+      }),
     countRequests: async (work) => {
       const before = requestCount;
       await work();

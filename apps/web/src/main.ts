@@ -1546,6 +1546,7 @@ async function save(confirmed: boolean) {
   edit.confirmRemove = false;
   edit.saving = true;
   edit.error = null;
+  edit.notice = null;
   edit.conflict = null;
   render();
   const current = edit;
