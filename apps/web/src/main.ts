@@ -10,7 +10,7 @@ import {
   samePoint,
   traceDistanceM,
 } from "@map-trace/geo";
-import { api, type SavedTrace, type Section, type Trace, type TraceGroup, type TraceSummary } from "./api.ts";
+import type { DamagedTrace, SavedTrace, Section, Trace, TraceGroup, TraceSummary } from "./api.ts";
 import {
   acceptsNewPoints,
   addPoint,
@@ -55,6 +55,8 @@ import {
 } from "./map.ts";
 import { type LiveSection, layoutSections, type SectionDraft } from "./sections.ts";
 import { groupCheckState, selectionButtons } from "./selection.ts";
+import { openSession } from "./session.ts";
+import { showAccountBar } from "./session-screens.ts";
 import {
   parseSortSetting,
   placeId,
@@ -64,6 +66,7 @@ import {
   sortHasDirection,
   sortTraces,
 } from "./sort.ts";
+import { NoAccessError, TraceConflictError } from "./store-errors.ts";
 import "./side-street.css";
 import "./style.css";
 
@@ -90,8 +93,11 @@ interface EditState {
   confirmRemove: boolean;
   dirty: boolean;
   dragging: boolean;
-  confirmLeave: string | null;
+  /** What to do after the user agrees to discard the unsaved changes. */
+  confirmLeave: (() => void) | null;
   confirmDelete: boolean;
+  /** Why the last save found a conflict. The changes stay until the user discards them. */
+  conflict: string | null;
   saving: boolean;
   error: string | null;
   notice: string | null;
@@ -99,6 +105,13 @@ interface EditState {
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const panel = $<HTMLElement>("#panel-content");
+
+// With login, nothing below runs before the user logs in with an account that has access.
+const { api, account, storageKey } = await openSession();
+if (account) {
+  const signOut = () => account.signOut().catch((err) => toast(failureMessage("Could not sign out", err)));
+  showAccountBar({ email: account.email, onSignOut: () => leaveEditor(signOut) });
+}
 
 let edit: EditState | null = null;
 
@@ -289,7 +302,7 @@ if (!("geolocation" in navigator)) {
 // localStorage, like the overlay toggle, so it survives a reload. It holds trace ids and section ids. A section is
 // selected on its own: selecting a trace does not select its sections.
 
-const SELECTION_KEY = "map-trace.selection";
+const SELECTION_KEY = storageKey("selection");
 const selected = new Set<string>(loadIds(SELECTION_KEY));
 let summaries: TraceSummary[] = [];
 // The list has no points, so the paths of selected traces come from GET /api/traces/:id.
@@ -426,13 +439,20 @@ async function route() {
   }
 }
 
-function go(hash: string) {
+/** Runs `leave` at once, or after the user agrees to discard the unsaved changes. */
+function leaveEditor(leave: () => void) {
   if (edit?.dirty) {
-    edit.confirmLeave = hash;
+    edit.confirmLeave = leave;
     render();
     return;
   }
-  location.hash = hash;
+  leave();
+}
+
+function go(hash: string) {
+  leaveEditor(() => {
+    location.hash = hash;
+  });
 }
 
 window.addEventListener("hashchange", () => {
@@ -472,6 +492,7 @@ async function showList(error?: string) {
       <button data-testid="deselect-all" disabled>Deselect all</button>
     </div>
     <p class="error" data-testid="list-error" role="alert">${error ? esc(error) : ""}</p>
+    <div class="confirm" data-testid="damaged-traces" hidden></div>
     <div class="row sort">
       <label>Sort
         <select data-testid="trace-sort">
@@ -502,6 +523,8 @@ async function showList(error?: string) {
   try {
     [traces, groupList] = await Promise.all([api.list(), api.groups()]);
   } catch (err) {
+    // The account lost its access while the page was open. After a reload, the app checks the access and says so.
+    if (err instanceof NoAccessError) return location.reload();
     $("[data-testid=trace-list]").innerHTML =
       `<li class="error">${esc(failureMessage("Could not load traces", err, "Reload the page to try again."))}</li>`;
     return;
@@ -511,6 +534,7 @@ async function showList(error?: string) {
   setSummaries(traces);
   setGroups(groupList);
   renderList();
+  renderDamagedTraces();
   list.onchange = onListChange;
   list.oninput = onListInput;
   list.onclick = onListClick;
@@ -667,10 +691,57 @@ async function onSectionCheck(box: HTMLInputElement) {
   await selectionChanged(box.checked);
 }
 
+// ---------- Damaged traces ----------
+// The list leaves out a trace whose stored data is damaged. This box says so, and its owner can delete the trace.
+
+let confirmDeleteDamaged: string | null = null;
+
+function damagedTraceRow({ id, name, isOwned }: DamagedTrace) {
+  const label = name === null ? "A trace without a readable name" : `"${esc(name)}"`;
+  if (confirmDeleteDamaged === id) {
+    return `<li data-damaged-id="${esc(id)}" data-testid="damaged-trace">
+      <p>Delete ${label}? You cannot undo this.</p>
+      <div class="row end"><button data-testid="damaged-cancel">Cancel</button>
+        <button class="danger" data-testid="damaged-delete-yes">Delete trace</button></div></li>`;
+  }
+  const action = isOwned
+    ? `<button class="danger" data-testid="damaged-delete">Delete</button>`
+    : `<span>Only its owner can delete it.</span>`;
+  return `<li class="row" data-damaged-id="${esc(id)}" data-testid="damaged-trace"><span>${label}</span>${action}</li>`;
+}
+
+function renderDamagedTraces() {
+  const box = panel.querySelector<HTMLElement>("[data-testid=damaged-traces]");
+  if (!box) return;
+  const damaged = api.damagedTraces();
+  box.hidden = damaged.length === 0;
+  box.innerHTML = `<p>The list leaves out these traces, because their stored data is damaged:</p>
+    <ul>${damaged.map(damagedTraceRow).join("")}</ul>`;
+  box.onclick = (e) => {
+    const button = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
+    const id = button?.closest<HTMLElement>("[data-damaged-id]")?.dataset.damagedId;
+    if (!button || !id) return;
+    if (button.dataset.testid === "damaged-delete-yes") return deleteDamagedTrace(id);
+    confirmDeleteDamaged = button.dataset.testid === "damaged-delete" ? id : null;
+    renderDamagedTraces();
+  };
+}
+
+async function deleteDamagedTrace(id: string) {
+  confirmDeleteDamaged = null;
+  listError("");
+  try {
+    await api.remove(id);
+  } catch (err) {
+    listError(failureMessage("Could not delete the trace", err));
+  }
+  renderDamagedTraces();
+}
+
 // ---------- Sections in the list ----------
 // A trace with sections has an arrow like a group. The browser keeps the open traces, the same as the open groups.
 
-const SECTIONS_OPEN_KEY = "map-trace.sections-open";
+const SECTIONS_OPEN_KEY = storageKey("sections-open");
 const openSections = new Set<string>(loadIds(SECTIONS_OPEN_KEY));
 
 function sectionRows(t: TraceSummary) {
@@ -711,7 +782,7 @@ function toggleSections(button: HTMLButtonElement) {
 // A group has no selected state of its own. Its checkbox shows the selection of its members, and a click on it
 // selects or deselects all of them. The browser turns an indeterminate box checked on click, so "some" goes to "all".
 
-const GROUPS_OPEN_KEY = "map-trace.groups-open";
+const GROUPS_OPEN_KEY = storageKey("groups-open");
 const TRACE_DRAG_TYPE = "application/x-map-trace-id";
 let groups: TraceGroup[] = [];
 const openGroups = new Set<string>(loadIds(GROUPS_OPEN_KEY));
@@ -805,7 +876,9 @@ function renderList() {
   const list = panel.querySelector<HTMLElement>("[data-testid=trace-list]");
   if (!list) return;
   if (summaries.length === 0 && groups.length === 0) {
-    list.innerHTML = `<li class="muted">No traces yet. Click "New trace" to draw one.</li>`;
+    list.innerHTML = `<li class="muted">${
+      api.damagedTraces().length ? "No other traces." : 'No traces yet. Click "New trace" to draw one.'
+    }</li>`;
     return;
   }
   // A trace whose group was deleted in another tab shows as ungrouped.
@@ -1127,6 +1200,7 @@ function startEdit(trace: SavedTrace | null) {
     dragging: false,
     confirmLeave: null,
     confirmDelete: false,
+    conflict: null,
     saving: false,
     error: null,
     notice: null,
@@ -1181,6 +1255,13 @@ function startEdit(trace: SavedTrace | null) {
         <button data-testid="keep-editing">Keep editing</button>
         <button data-testid="discard" class="danger">Discard</button>
       </div>
+    </div>
+    <div class="confirm" data-testid="conflict" role="alert">
+      <p data-testid="conflict-text"></p>
+      <div class="row end">
+        <button data-testid="conflict-keep">Keep editing</button>
+        <button data-testid="conflict-discard" class="danger">Discard my changes and open the saved version</button>
+      </div>
     </div>`;
   const nameInput = $<HTMLInputElement>("[data-testid=trace-name]");
   nameInput.value = name;
@@ -1224,10 +1305,23 @@ function startEdit(trace: SavedTrace | null) {
     if (edit) edit.confirmLeave = null;
     render();
   };
+  $<HTMLButtonElement>("[data-testid=conflict-keep]").onclick = () => {
+    if (edit) edit.conflict = null;
+    render();
+  };
+  $<HTMLButtonElement>("[data-testid=conflict-discard]").onclick = () => {
+    // The address already names this trace. route() does nothing for a trace that is open.
+    edit = null;
+    route();
+  };
   $<HTMLButtonElement>("[data-testid=discard]").onclick = () => {
-    const target = edit?.confirmLeave ?? "#/";
-    if (edit) edit.dirty = false;
-    location.hash = target;
+    const leave = edit?.confirmLeave;
+    if (edit) {
+      edit.dirty = false;
+      edit.confirmLeave = null;
+    }
+    render();
+    leave?.();
   };
   render();
 }
@@ -1414,6 +1508,9 @@ function render() {
   del.hidden = edit.saved === null;
   del.textContent = edit.confirmDelete ? "Click again to delete" : "Delete trace";
   $("[data-testid=confirm-leave]").hidden = edit.confirmLeave === null;
+  $("[data-testid=conflict]").hidden = edit.conflict === null;
+  $("[data-testid=conflict-text]").textContent =
+    `${edit.conflict ?? ""} Your changes are not saved, but they are still here.`;
   $("[data-testid=confirm-remove]").hidden = !edit.confirmRemove;
   $("[data-testid=confirm-remove-text]").textContent =
     `Save deletes these sections: ${edit.removed.map((r) => `"${r.name}"`).join(", ")}. Save anyway?`;
@@ -1449,6 +1546,7 @@ async function save(confirmed: boolean) {
   edit.confirmRemove = false;
   edit.saving = true;
   edit.error = null;
+  edit.conflict = null;
   render();
   const current = edit;
   const body = {
@@ -1473,7 +1571,8 @@ async function save(confirmed: boolean) {
     const title = panel.querySelector("h1");
     if (title) title.textContent = "Edit trace";
   } catch (err) {
-    current.error = `Save failed: ${(err as Error).message}`;
+    if (err instanceof TraceConflictError) current.conflict = err.message;
+    else current.error = `Save failed: ${(err as Error).message}`;
   } finally {
     current.saving = false;
     render();

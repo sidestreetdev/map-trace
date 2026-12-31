@@ -1,0 +1,31 @@
+/** Which login a build has. A plain text type, because the bundler can then remove the code of the other modes. */
+export type LoginMode = "none" | "firebase" | "emulators";
+
+const FIREBASE_VARIABLES = [
+  "VITE_FIREBASE_API_KEY",
+  "VITE_FIREBASE_AUTH_DOMAIN",
+  "VITE_FIREBASE_PROJECT_ID",
+  "VITE_FIREBASE_APP_ID",
+];
+const EMULATOR_VARIABLES = [
+  "VITE_AUTH_EMULATOR_URL",
+  "VITE_FIRESTORE_EMULATOR_HOST",
+  "VITE_FIRESTORE_EMULATOR_PORT",
+];
+
+/** Reads the build variables. An empty variable counts as missing. */
+export function resolveLoginMode(env: Record<string, string | undefined>): LoginMode {
+  const isEachSet = (names: string[]) => names.every((name) => env[name]);
+  const isAnySet = (names: string[]) => names.some((name) => env[name]);
+  for (const names of [FIREBASE_VARIABLES, EMULATOR_VARIABLES]) {
+    // Without this check, the result is a site without login.
+    if (isAnySet(names) && !isEachSet(names)) {
+      throw new Error(`Set each of these variables, or none: ${names.join(", ")}.`);
+    }
+  }
+  if (isAnySet(FIREBASE_VARIABLES) && isAnySet(EMULATOR_VARIABLES)) {
+    throw new Error("Set the VITE_FIREBASE_ variables or the emulator variables, but not both.");
+  }
+  if (isAnySet(FIREBASE_VARIABLES)) return "firebase";
+  return isAnySet(EMULATOR_VARIABLES) ? "emulators" : "none";
+}
