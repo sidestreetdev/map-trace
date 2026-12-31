@@ -11,7 +11,7 @@ export interface StoreTestContext
   /** The store in a new tab of the account `name`. The user id is `name`. */
   openTab: (name: string, options?: { email?: string }) => TraceApi;
   /** The database as the account `name` sees it in a new tab. */
-  openDatabase: (name: string, options?: { email?: string }) => Firestore;
+  openDatabase: (name: string, options?: { email?: string; isVerified?: boolean }) => Firestore;
   /** The number of requests to Firestore that `work` sends. */
   countRequests: (work: () => Promise<unknown>) => Promise<number>;
   /** Moves the clock of every tab. */
@@ -54,13 +54,16 @@ export function useStoreTestContext(): StoreTestContext {
     await Promise.all(apps.splice(0).map(deleteApp));
   });
 
-  const openDatabase: StoreTestContext["openDatabase"] = (name, { email = emailOf(name) } = {}) => {
+  const openDatabase: StoreTestContext["openDatabase"] = (
+    name,
+    { email = emailOf(name), isVerified = true } = {},
+  ) => {
     const app = initializeApp({ projectId: "demo-map-trace" }, crypto.randomUUID());
     apps.push(app);
     const db = getFirestore(app);
     const { host, port } = testConfig.emulators.firestore;
     connectFirestoreEmulator(db, host, port, {
-      mockUserToken: { sub: name, email, email_verified: true },
+      mockUserToken: { sub: name, email, email_verified: isVerified },
     });
     return db;
   };

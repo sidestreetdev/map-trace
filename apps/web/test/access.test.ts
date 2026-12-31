@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AccessMode, emailOf } from "../../../packages/firestore/test/environment.ts";
-import { hasAppAccess } from "../src/access.ts";
+import { hasAppAccess, readAccessRole } from "../src/access.ts";
+import { AccessRole } from "../src/access-types.ts";
 import { useStoreTestContext } from "./environment.ts";
 
 const { openDatabase, seedDocument, disconnect } = useStoreTestContext();
@@ -37,5 +38,20 @@ describe("hasAppAccess", () => {
     await expect(hasAppAccess(db, verified(emailOf("owner")))).rejects.toThrow(
       "Check your network connection",
     );
+  });
+});
+
+describe("readAccessRole", () => {
+  it.each([
+    ["admin", AccessRole.Admin],
+    ["owner", AccessRole.User],
+    ["visitor", null],
+  ])("gives the role of the account %s", async (name, role) => {
+    expect(await readAccessRole(openDatabase(name), verified(emailOf(name)))).toBe(role);
+  });
+
+  it("gives the role user to an account that is not listed in open mode", async () => {
+    await seedDocument("config/access", { mode: AccessMode.Open });
+    expect(await readAccessRole(openDatabase("visitor"), verified(emailOf("visitor")))).toBe(AccessRole.User);
   });
 });
