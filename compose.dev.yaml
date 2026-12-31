@@ -159,7 +159,8 @@ services:
       # The user id of the host has no home folder in the image.
       HOME: /tmp
     volumes:
-      - ./test-results:/app/test-results
+      # Playwright deletes the old files in this folder, so each target has its own.
+      - ./test-results/login:/app/test-results
     depends_on:
       test-web:
         condition: service_healthy

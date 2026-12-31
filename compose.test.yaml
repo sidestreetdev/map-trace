@@ -45,7 +45,7 @@ services:
       # The user id of the host has no home folder in the image.
       HOME: /tmp
     volumes:
-      - ./test-results:/app/test-results
+      - ./test-results/http:/app/test-results
     depends_on:
       web:
         condition: service_healthy

@@ -73,13 +73,13 @@ test-store: ## Run the Firestore store tests with the security rules, against a 
 	  && $(TEST_STORE_COMPOSE) run --rm --build test-store
 
 e2e: ## Run Playwright tests in Chromium against a temporary copy of the app
-	@mkdir -p test-results
+	@mkdir -p test-results/http
 	@trap '$(E2E_COMPOSE) down' EXIT; \
 	$(E2E_COMPOSE) up -d --build --wait web \
 	  && $(E2E_COMPOSE) run --rm --build $(AS_HOST_USER) e2e
 
 e2e-login: ## Run Playwright tests of the version with login, against temporary emulators
-	@mkdir -p test-results
+	@mkdir -p test-results/login
 	@trap '$(E2E_LOGIN_COMPOSE) --profile test down' EXIT; \
 	$(E2E_LOGIN_COMPOSE) up -d --build --wait test-web \
 	  && $(E2E_LOGIN_COMPOSE) run --rm --build $(AS_HOST_USER) e2e-login

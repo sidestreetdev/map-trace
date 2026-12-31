@@ -25,6 +25,10 @@ test("a conflict between two tabs keeps the edits until the user discards them",
   const other = await context.newPage();
   await other.goto(page.url());
   await expect(other.getByTestId("trace-name")).toHaveValue("Fence");
+  await other.getByTestId("trace-name").fill("Fence 2");
+  await save(other);
+  await page.reload();
+  await expect(page.getByTestId("trace-name")).toHaveValue("Fence 2");
 
   await page.getByTestId("trace-name").fill("From the first tab");
   await save(page);
@@ -38,6 +42,7 @@ test("a conflict between two tabs keeps the edits until the user discards them",
   // The version of the open trace stays the same, so a second save finds the conflict again.
   await other.getByTestId("save").click();
   await expect(other.getByTestId("conflict")).toBeVisible();
+  await expect(other.getByTestId("notice")).toBeEmpty();
   await expect(other.getByTestId("trace-name")).toHaveValue("From the second tab");
 
   await other.getByTestId("conflict-discard").click();
