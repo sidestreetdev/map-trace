@@ -6,7 +6,7 @@ import { CENTER, FIELD, N, OPEN, S, TRIANGLE, W } from "../../../packages/core/s
 import { AccessMode, emailOf } from "../../../packages/firestore/test/environment.ts";
 import type { TraceInput } from "../src/api.ts";
 import { LIST_MAX_AGE_MS, TRACE_MAX_AGE_MS } from "../src/firestore-api.ts";
-import { TraceConflictError } from "../src/firestore-errors.ts";
+import { TraceConflictError } from "../src/store-errors.ts";
 import { useStoreTestContext } from "./environment.ts";
 
 const { openTab, seedDocument, readDocument, countRequests, passTime, disconnect, beforeNextRequest } =
@@ -14,6 +14,8 @@ const { openTab, seedDocument, readDocument, countRequests, passTime, disconnect
 
 const MISSING_ID = "00000000-0000-4000-8000-000000000000";
 const SEEDED_ID = "11111111-1111-4111-8111-111111111111";
+/** The seeded trace, as a tab opens it before anybody saves it. */
+const SEEDED = { id: SEEDED_ID, version: 1 };
 const OLD_DATE = Timestamp.fromDate(new Date("2024-05-01T12:00:00Z"));
 const CONFLICT_MESSAGE = "This trace was changed somewhere else. Open it again to see the changes.";
 const UNREACHABLE_MESSAGE = "The server did not answer. Check your network connection.";
@@ -130,7 +132,7 @@ describe("update", () => {
     const tab = openTab("owner");
     await seedTrace();
     const before = await tab.get(SEEDED_ID);
-    const saved = await tab.update(SEEDED_ID, traceInput("Renamed", { paths: TRIANGLE }));
+    const saved = await tab.update(before, traceInput("Renamed", { paths: TRIANGLE }));
     expect(saved).toMatchObject({ name: "Renamed", isClosed: true, color: before.color });
     expect(saved.createdAt).toBe(before.createdAt);
     expect(Date.parse(saved.updatedAt)).toBeGreaterThan(Date.parse(before.updatedAt));
@@ -139,30 +141,32 @@ describe("update", () => {
 
   it("saves the same open trace many times", async () => {
     const tab = openTab("owner");
-    const { id } = await tab.create(traceInput("One"));
-    await tab.update(id, traceInput("Two"));
-    expect((await tab.update(id, traceInput("Three"))).name).toBe("Three");
-    expect(await readDocument(`traces/${id}`)).toMatchObject({ name: "Three", version: 3 });
+    const one = await tab.create(traceInput("One"));
+    const two = await tab.update(one, traceInput("Two"));
+    expect((await tab.update(two, traceInput("Three"))).name).toBe("Three");
+    expect(await readDocument(`traces/${one.id}`)).toMatchObject({ name: "Three", version: 3 });
   });
 
   it("keeps the ids of the sections", async () => {
     const tab = openTab("owner");
     const created = await tab.create(traceInput("Farm", DIVIDED));
     const sections = created.sections.map(({ id, anchor }) => ({ id, name: `Field ${id}`, anchor }));
-    const saved = await tab.update(created.id, traceInput("Farm", { ...DIVIDED, sections }));
+    const saved = await tab.update(created, traceInput("Farm", { ...DIVIDED, sections }));
     expect(saved.sections.map(({ id, name, anchor }) => ({ id, name, anchor }))).toEqual(sections);
   });
 
   it("rejects an unknown id", async () => {
-    await expect(openTab("owner").update(MISSING_ID, traceInput("x"))).rejects.toThrow("Trace not found");
+    await expect(openTab("owner").update({ id: MISSING_ID, version: 1 }, traceInput("x"))).rejects.toThrow(
+      "Trace not found",
+    );
   });
 
   it("uses the server time for updatedAt if the clock of the computer is wrong", async () => {
     const tab = openTab("owner");
-    const { id } = await tab.create(traceInput("Farm"));
+    const created = await tab.create(traceInput("Farm"));
     const ONE_DAY_MS = 86_400_000;
     passTime(ONE_DAY_MS);
-    const { updatedAt } = await tab.update(id, traceInput("Farm 2"));
+    const { updatedAt } = await tab.update(created, traceInput("Farm 2"));
     expect(Date.parse(updatedAt)).toBeLessThan(Date.now() + ONE_DAY_MS / 2);
   });
 });
@@ -171,56 +175,66 @@ describe("version conflicts between two tabs", () => {
   const openInTwoTabs = async () => {
     await seedTrace();
     const [first, second] = [openTab("owner"), openTab("owner")];
-    await Promise.all([first.get(SEEDED_ID), second.get(SEEDED_ID)]);
-    return { first, second };
+    const [openInFirst, openInSecond] = await Promise.all([first.get(SEEDED_ID), second.get(SEEDED_ID)]);
+    return { first, second, openInFirst, openInSecond };
   };
 
   it("rejects the second save and keeps the first one", async () => {
-    const { first, second } = await openInTwoTabs();
-    await first.update(SEEDED_ID, traceInput("From first"));
-    const save = second.update(SEEDED_ID, traceInput("From second"));
+    const { first, second, openInFirst, openInSecond } = await openInTwoTabs();
+    await first.update(openInFirst, traceInput("From first"));
+    const save = second.update(openInSecond, traceInput("From second"));
     await expect(save).rejects.toBeInstanceOf(TraceConflictError);
     await expect(save).rejects.toThrow(CONFLICT_MESSAGE);
     expect(await readDocument(`traces/${SEEDED_ID}`)).toMatchObject({ name: "From first" });
   });
 
   it("rejects each further save until the user opens the trace again", async () => {
-    const { first, second } = await openInTwoTabs();
-    await first.update(SEEDED_ID, traceInput("From first"));
-    await expect(second.update(SEEDED_ID, traceInput("a"))).rejects.toThrow(CONFLICT_MESSAGE);
-    await expect(second.update(SEEDED_ID, traceInput("b"))).rejects.toThrow(CONFLICT_MESSAGE);
-    expect((await second.get(SEEDED_ID)).name).toBe("From first");
-    expect((await second.update(SEEDED_ID, traceInput("c"))).name).toBe("c");
+    const { first, second, openInFirst, openInSecond } = await openInTwoTabs();
+    await first.update(openInFirst, traceInput("From first"));
+    await expect(second.update(openInSecond, traceInput("a"))).rejects.toThrow(CONFLICT_MESSAGE);
+    await expect(second.update(openInSecond, traceInput("b"))).rejects.toThrow(CONFLICT_MESSAGE);
+    const openedAgain = await second.get(SEEDED_ID);
+    expect(openedAgain.name).toBe("From first");
+    expect((await second.update(openedAgain, traceInput("c"))).name).toBe("c");
   });
 
   it("still finds the conflict after the list loaded the newer version", async () => {
-    const { first, second } = await openInTwoTabs();
-    await first.update(SEEDED_ID, traceInput("From first"));
+    const { first, second, openInFirst, openInSecond } = await openInTwoTabs();
+    await first.update(openInFirst, traceInput("From first"));
     passTime(LIST_MAX_AGE_MS + 1);
     expect(await listNames(second)).toEqual(["From first"]);
-    await expect(second.update(SEEDED_ID, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
+    await expect(second.update(openInSecond, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
+  });
+
+  it("still finds the conflict after a later get of the newer version", async () => {
+    const { first, second, openInFirst, openInSecond } = await openInTwoTabs();
+    await first.update(openInFirst, traceInput("From first"));
+    passTime(TRACE_MAX_AGE_MS + 1);
+    expect((await second.get(SEEDED_ID)).name).toBe("From first");
+    await expect(second.update(openInSecond, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
+    expect(await readDocument(`traces/${SEEDED_ID}`)).toMatchObject({ name: "From first" });
   });
 
   it("gives a conflict after a color change in a different tab", async () => {
-    const { first, second } = await openInTwoTabs();
+    const { first, second, openInSecond } = await openInTwoTabs();
     await first.setColor(SEEDED_ID, "#123456");
-    await expect(second.update(SEEDED_ID, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
+    await expect(second.update(openInSecond, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
   });
 
-  it("gives no conflict after a color change in the same tab, and keeps the new color", async () => {
+  it("saves a trace that was opened after a color change in the same tab, and keeps the new color", async () => {
     const { first } = await openInTwoTabs();
     await first.setColor(SEEDED_ID, "#123456");
-    expect(await first.update(SEEDED_ID, traceInput("Renamed"))).toMatchObject({
+    expect(await first.update(await first.get(SEEDED_ID), traceInput("Renamed"))).toMatchObject({
       name: "Renamed",
       color: "#123456",
     });
   });
 
   it("keeps the conflict if a different tab saved before a color change in this tab", async () => {
-    const { first, second } = await openInTwoTabs();
-    await first.update(SEEDED_ID, traceInput("From first"));
+    const { first, second, openInFirst, openInSecond } = await openInTwoTabs();
+    await first.update(openInFirst, traceInput("From first"));
     await second.setColor(SEEDED_ID, "#123456");
-    await expect(second.update(SEEDED_ID, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
+    await expect(second.update(openInSecond, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
     expect(await readDocument(`traces/${SEEDED_ID}`)).toMatchObject({ name: "From first" });
   });
 });
@@ -231,7 +245,7 @@ describe("failures that are not conflicts", () => {
     await seedTrace();
     await second.get(SEEDED_ID);
     await first.remove(SEEDED_ID);
-    await expect(second.update(SEEDED_ID, traceInput("x"))).rejects.toThrow("Trace not found");
+    await expect(second.update(SEEDED, traceInput("x"))).rejects.toThrow("Trace not found");
   });
 
   it.each([
@@ -251,21 +265,21 @@ describe("failures that are not conflicts", () => {
     const tab = openTab("editor");
     await tab.get(SEEDED_ID);
     await seedTrace();
-    await expect(tab.update(SEEDED_ID, traceInput("x"))).rejects.toThrow("Trace not found");
+    await expect(tab.update(SEEDED, traceInput("x"))).rejects.toThrow("Trace not found");
   });
 
   it("says that the account lost its access to the app", async () => {
     const tab = openTab("unlisted");
     await seedDocument("config/access", { mode: AccessMode.Open });
-    const { id } = await tab.create(traceInput("Farm"));
+    const created = await tab.create(traceInput("Farm"));
     await seedDocument("config/access", { mode: AccessMode.List });
-    await expect(tab.update(id, traceInput("x"))).rejects.toThrow(NO_ACCESS_MESSAGE);
+    await expect(tab.update(created, traceInput("x"))).rejects.toThrow(NO_ACCESS_MESSAGE);
     await expect(openTab("unlisted").list()).rejects.toThrow(NO_ACCESS_MESSAGE);
   });
 
   it.each([
     ["list", (tab: ReturnType<typeof openTab>) => tab.list()],
-    ["update", (tab: ReturnType<typeof openTab>) => tab.update(SEEDED_ID, traceInput("x"))],
+    ["update", (tab: ReturnType<typeof openTab>) => tab.update(SEEDED, traceInput("x"))],
     ["setColor", (tab: ReturnType<typeof openTab>) => tab.setColor(SEEDED_ID, "#123456")],
     ["createGroup", (tab: ReturnType<typeof openTab>) => tab.createGroup("North")],
   ])("%s says that the server did not answer if there is no network", async (_name, call) => {
@@ -290,7 +304,7 @@ describe("failures that are not conflicts", () => {
     beforeNextRequest(COMMIT, async () =>
       beforeNextRequest(":batchGet", () => Promise.reject(new TypeError("Failed to fetch"))),
     );
-    expect((await tab.update(SEEDED_ID, traceInput("Saved"))).name).toBe("Saved");
+    expect((await tab.update(SEEDED, traceInput("Saved"))).name).toBe("Saved");
     expect(await readDocument(`traces/${SEEDED_ID}`)).toMatchObject({ name: "Saved", version: 2 });
   });
 });
@@ -308,7 +322,7 @@ describe("setColor", () => {
     const [first, second] = [openTab("owner"), openTab("owner")];
     await seedTrace();
     await second.list();
-    await first.update(SEEDED_ID, traceInput("From first"));
+    await first.update(SEEDED, traceInput("From first"));
     expect(await second.setColor(SEEDED_ID, "#123456")).toMatchObject({ name: "From first" });
   });
 
@@ -466,7 +480,7 @@ describe("shared traces", () => {
     "the %s saves the trace and keeps its access lists",
     async (name) => {
       await shareWithEveryRole();
-      await openTab(name).update(SEEDED_ID, traceInput("Changed"));
+      await openTab(name).update(SEEDED, traceInput("Changed"));
       expect(await readDocument(`traces/${SEEDED_ID}`)).toMatchObject({
         name: "Changed",
         owner: "owner",
@@ -480,7 +494,7 @@ describe("shared traces", () => {
   it("the reader cannot change the trace", async () => {
     await shareWithEveryRole();
     const tab = openTab("reader");
-    await expect(tab.update(SEEDED_ID, traceInput("x"))).rejects.toThrow(VIEW_ONLY_MESSAGE);
+    await expect(tab.update(SEEDED, traceInput("x"))).rejects.toThrow(VIEW_ONLY_MESSAGE);
     await expect(tab.setColor(SEEDED_ID, "#123456")).rejects.toThrow(VIEW_ONLY_MESSAGE);
   });
 
@@ -501,19 +515,43 @@ describe("shared traces", () => {
     await shareWithEveryRole();
     const [owner, editor] = [openTab("owner"), openTab("editor")];
     await Promise.all([owner.get(SEEDED_ID), editor.get(SEEDED_ID)]);
-    await editor.update(SEEDED_ID, traceInput("From editor"));
-    await expect(owner.update(SEEDED_ID, traceInput("x"))).rejects.toBeInstanceOf(TraceConflictError);
+    await editor.update(SEEDED, traceInput("From editor"));
+    await expect(owner.update(SEEDED, traceInput("x"))).rejects.toBeInstanceOf(TraceConflictError);
   });
 });
 
 describe("bad documents", () => {
-  it("skips a bad trace, lists the others, and names the skipped one", async () => {
+  it("leaves out a damaged trace, lists the others, and describes the damaged one", async () => {
     await seedTrace({ geometry: "not JSON" });
     const tab = openTab("owner");
     await tab.create(traceInput("Good"));
     expect(await listNames(tab)).toEqual(["Good"]);
-    expect(tab.skippedTraceIds()).toEqual([SEEDED_ID]);
+    expect(tab.damagedTraces()).toEqual([{ id: SEEDED_ID, name: "Seeded", isOwned: true }]);
     await expect(tab.get(SEEDED_ID)).rejects.toThrow("The stored data of this trace is damaged.");
+  });
+
+  it("gives no name if the name of the damaged trace is bad", async () => {
+    await seedTrace({ name: 5 });
+    const tab = openTab("owner");
+    await tab.list();
+    expect(tab.damagedTraces()).toEqual([{ id: SEEDED_ID, name: null, isOwned: true }]);
+  });
+
+  it("lets the owner delete a damaged trace", async () => {
+    await seedTrace({ geometry: "not JSON" });
+    const tab = openTab("owner");
+    await tab.list();
+    await tab.remove(SEEDED_ID);
+    expect(tab.damagedTraces()).toEqual([]);
+    expect(await readDocument(`traces/${SEEDED_ID}`)).toBeUndefined();
+  });
+
+  it("does not let an editor delete a damaged trace", async () => {
+    await seedTrace({ geometry: "not JSON", editors: [emailOf("editor")] });
+    const tab = openTab("editor");
+    await tab.list();
+    expect(tab.damagedTraces()).toEqual([{ id: SEEDED_ID, name: "Seeded", isOwned: false }]);
+    await expect(tab.remove(SEEDED_ID)).rejects.toThrow("Only the owner can delete this trace.");
   });
 
   it("skips a bad group and shows its traces as ungrouped", async () => {
@@ -593,18 +631,6 @@ describe("requests", () => {
     passTime(TRACE_MAX_AGE_MS + 1);
     expect(await countRequests(() => tab.get(SEEDED_ID))).toBe(1);
     expect((await tab.get(SEEDED_ID)).name).toBe("Newer");
-  });
-
-  it("does not give a newer version to the second get directly after the open", async () => {
-    await seedTrace();
-    const tab = openTab("owner");
-    await tab.list();
-    passTime(TRACE_MAX_AGE_MS - 1);
-    await tab.get(SEEDED_ID);
-    await seedTrace({ name: "Newer", version: 2 });
-    passTime(1000);
-    expect((await tab.get(SEEDED_ID)).name).toBe("Seeded");
-    await expect(tab.update(SEEDED_ID, traceInput("x"))).rejects.toThrow(CONFLICT_MESSAGE);
   });
 
   it("says that a trace is missing if it was deleted before the open", async () => {
