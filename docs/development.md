@@ -14,6 +14,7 @@ make test-store  # tests of the Firestore store with the real rules, against a t
 make test-build  # production builds: no fake accounts, and no Firebase in the version without login
 make e2e         # Playwright tests of the version without login, against a temporary copy of the app
 make e2e-login   # Playwright tests of the version with login, against temporary emulators
+make e2e-move    # moves traces from the version without login to the version with login, and compares the exports
 make lint        # Biome and TypeScript checks
 make fmt         # format the source files and fix lint issues
 ```
@@ -21,8 +22,10 @@ make fmt         # format the source files and fix lint issues
 The first run builds the images and needs a network connection. Each later run builds again only what changed, so you
 never build an image yourself. The tests never use the traces that you save with `make up`.
 
-After the first run, all targets except `test-api` and `e2e` work offline. These two build the images of the app, and
+After the first run, all targets except `test-api`, `e2e`, and `e2e-move` work offline. These three build the images of the app, and
 that build asks the registry for the base images.
+
+`make e2e-move` uses the containers of `make e2e` and `make e2e-login`. Do not run it at the same time as one of them.
 
 If a Playwright test fails, its screenshot and trace are in `test-results/`.
 

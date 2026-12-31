@@ -22,7 +22,7 @@ AS_HOST_USER = --user "$$(id -u):$$(id -g)"
 SITE_VARIABLES := VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_APP_ID
 EMULATOR_VARIABLES := VITE_AUTH_EMULATOR_URL VITE_FIRESTORE_EMULATOR_HOST VITE_FIRESTORE_EMULATOR_PORT
 
-.PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login site test-site compare-backups dev dev-down dev-clean lint fmt clean
+.PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login e2e-move site test-site compare-backups dev dev-down dev-clean lint fmt clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -86,6 +86,18 @@ e2e-login: ## Run Playwright tests of the version with login, against temporary 
 	@trap '$(E2E_LOGIN_COMPOSE) --profile test down' EXIT; \
 	$(E2E_LOGIN_COMPOSE) up -d --build --wait test-web \
 	  && $(E2E_LOGIN_COMPOSE) run --rm --build $(AS_HOST_USER) e2e-login
+
+# It uses the projects of e2e and e2e-login, so do not run it at the same time as one of them.
+e2e-move: MOVE_RUN = run --rm --build $(AS_HOST_USER) -v "$(CURDIR)/test-results/move:/move"
+e2e-move: ## Move traces from the version without login to the version with login, and compare the two exports
+	@mkdir -p test-results/http test-results/login test-results/move
+	@trap '$(E2E_COMPOSE) down' EXIT; \
+	$(E2E_COMPOSE) up -d --build --wait web \
+	  && $(E2E_COMPOSE) $(MOVE_RUN) e2e npx playwright test --project move-export
+	@trap '$(E2E_LOGIN_COMPOSE) --profile test down' EXIT; \
+	$(E2E_LOGIN_COMPOSE) up -d --build --wait test-web \
+	  && $(E2E_LOGIN_COMPOSE) $(MOVE_RUN) e2e-login npx playwright test --project move-import
+	@$(MAKE) --no-print-directory compare-backups OLD=test-results/move/old.json NEW=test-results/move/new.json
 
 # Without the four variables, Vite builds a site that has no login. The variables go to the container by name only, so
 # that no value is in a command or a log. The emulator variables also go in, because the Vite configuration then stops the
