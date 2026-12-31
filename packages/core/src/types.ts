@@ -56,6 +56,12 @@ export interface TraceGroup {
   createdAt: string;
 }
 
+/** Everything that the list of one person shows. */
+export interface AllTraces {
+  traces: Trace[];
+  groups: TraceGroup[];
+}
+
 export interface SelectionSummary {
   count: number;
   distanceM: number;
