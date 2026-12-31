@@ -172,3 +172,26 @@ The free plan of Firestore has no managed backups, so the app exports all traces
   each trace and group.
 - An export has all traces that the account can see. If sharing exists later, this includes the traces of other people.
   A person who imports such a file becomes the owner of a copy.
+
+### Import
+
+The code is in `packages/core/src/backup-import.ts` and `apps/web/src/firestore-import.ts`. The version without login
+has no import, because its API has no route that sets dates.
+
+- The file is not trusted. The app checks the full file before the first write, and ignores fields that it does not
+  know. It calculates the lengths and areas from the points.
+- A trace keeps the id of the file, so a second import finds it and skips it. If a trace of a different account has the
+  id, the rules reject the write. The trace then gets an id that the app calculates from the account and the first id. A
+  second import finds this id too.
+- An import cannot replace a trace. It writes version 1, and the rules accept version 1 only for a new document.
+- The groups come first, then the order and the groups of all new traces, then the traces. Each write is complete or has
+  no effect. Thus an import that stops leaves no incomplete trace, and the next import adds the rest.
+- If a different tab changes the order during the import, no trace is lost, but the new traces can have a different
+  place in the order.
+- A file has at most 5000 traces, 5000 groups, and 20 MB. A trace has at most 900,000 characters of points, the same
+  limit as in the rules. The API accepts requests of up to 1 MiB, so it can hold a slightly larger trace. An
+  import rejects such a trace.
+- A name has at most 200 characters, and an emoji counts as two. The API counts it as one, so the app rejects a longer
+  name before the first write.
+- An import costs one write for each trace, one for each group, and one or two for the order. The free plan of Firestore
+  has 20,000 writes each day.
