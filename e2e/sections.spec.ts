@@ -123,3 +123,116 @@ test("deleting a divider asks before the save removes a named section", async ({
   await expect(page.getByTestId("distance-label")).toHaveText("Distance");
   await expect(page.getByTestId("sections-box")).toBeHidden();
 });
+
+const labels = (page: Page) => page.getByTestId("section-label");
+const labelsToggle = (page: Page) => page.getByTestId("section-labels-toggle");
+const dividerPoints = (page: Page) => page.locator("[data-testid=vertex][data-line=divider]");
+const sectionNames = (page: Page) =>
+  page
+    .getByTestId("section-name")
+    .evaluateAll((inputs) => inputs.map((i) => (i as HTMLInputElement).value).sort());
+
+async function expectNoVisibleLabel(page: Page) {
+  await expect(labels(page).filter({ visible: true })).toHaveCount(0);
+}
+
+async function save(page: Page) {
+  await page.getByTestId("save").click();
+  await expect(page.getByTestId("save")).toHaveText("Saved");
+}
+
+test("a divider goes through the place of a hidden label, and the names stay", async ({ page }) => {
+  await drawDividedSquare(page, `${PREFIX} Hidden labels ${Date.now()}`);
+  await page.getByTestId("section-name").nth(0).fill("Hay field");
+  await page.getByTestId("section-name").nth(1).fill("Pasture");
+  const label = await labels(page).filter({ hasText: "Hay field" }).boundingBox();
+  if (!label) throw new Error("label not found");
+  const labelCenter = { x: label.x + label.width / 2, y: label.y + label.height / 2 };
+  const canvas = await page.locator("#map canvas").boundingBox();
+  if (!canvas) throw new Error("map canvas not found");
+  const outerEdgeX = labelCenter.x - canvas.x < 400 ? 304 : 496;
+
+  await page.getByTestId("add-divider").click();
+  await clickMap(page, outerEdgeX, 300);
+  await expect(dividerPoints(page)).toHaveCount(3);
+  await expect(labelsToggle(page)).toHaveAttribute("aria-pressed", "true");
+  const areas = await page.getByTestId("section-area").allTextContents();
+  await labelsToggle(page).click();
+  await expect(labelsToggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expectNoVisibleLabel(page);
+  await expect(dividerPoints(page)).toHaveCount(3);
+  expect(await page.getByTestId("section-area").allTextContents()).toEqual(areas);
+  expect(await sectionNames(page)).toEqual(["Hay field", "Pasture"]);
+
+  await page.mouse.click(labelCenter.x, labelCenter.y);
+  await expect(dividerPoints(page)).toHaveCount(4);
+  await clickMap(page, outerEdgeX, 400);
+  await expect(page.getByTestId("section")).toHaveCount(3);
+  await expectNoVisibleLabel(page);
+  const names = await sectionNames(page);
+  expect(names).toEqual(expect.arrayContaining(["Hay field", "Pasture"]));
+
+  await labelsToggle(page).click();
+  await expect(labels(page).filter({ visible: true })).toHaveCount(3);
+  await labelsToggle(page).click();
+  await save(page);
+  await page.reload();
+  await expect(page.getByTestId("section")).toHaveCount(3);
+  expect(await sectionNames(page)).toEqual(names);
+});
+
+test("hidden labels stay hidden after edits, in a different trace, and after a reload", async ({ page }) => {
+  const name = `${PREFIX} Stay hidden ${Date.now()}`;
+  await drawDividedSquare(page, name);
+  await save(page);
+  await labelsToggle(page).click();
+
+  const corner = page.locator('[data-testid=vertex][data-line=path][data-path="0"]').first();
+  const box = await corner.boundingBox();
+  if (!box) throw new Error("corner not found");
+  const areaBefore = await page.getByTestId("area").textContent();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 20, box.y - 20, { steps: 4 });
+  await page.mouse.up();
+  await expect(page.getByTestId("area")).not.toHaveText(areaBefore ?? "");
+  await expect(labels(page)).toHaveCount(2);
+  await expectNoVisibleLabel(page);
+
+  const points = page.getByTestId("vertex");
+  const pointCount = await points.count();
+  await page.locator("[data-testid=midpoint][data-line=path]").first().click();
+  await expect(points).toHaveCount(pointCount + 1);
+  await expectNoVisibleLabel(page);
+  await page.locator('[data-testid=vertex][data-line=path][data-index="1"]').click({ button: "right" });
+  await expect(points).toHaveCount(pointCount);
+  await expectNoVisibleLabel(page);
+  await save(page);
+
+  await page.getByTestId("back").click();
+  const row = page.locator("[data-testid=trace-list] li[data-id]", { hasText: name });
+  await row.getByTestId("trace-select").check();
+  await expect(labels(page)).toHaveCount(2);
+  await expectNoVisibleLabel(page);
+
+  // A hidden label has no position, so the test shows the labels for a moment.
+  await labelsToggle(page).click();
+  const label = await labels(page).first().boundingBox();
+  if (!label) throw new Error("label not found");
+  await labelsToggle(page).click();
+  await page.getByTestId("new-trace").click();
+  await expect(labels(page)).toHaveCount(2);
+  await expectNoVisibleLabel(page);
+  await page.mouse.click(label.x + label.width / 2, label.y + label.height / 2);
+  await expect(points).toHaveCount(1);
+
+  await page.getByTestId("back").click();
+  await page.getByTestId("discard").click();
+  await page.reload();
+  await expect(labels(page)).toHaveCount(2);
+  await expect(labelsToggle(page)).toHaveAttribute("aria-pressed", "false");
+  await expectNoVisibleLabel(page);
+  await labelsToggle(page).click();
+  await expect(labels(page).filter({ visible: true })).toHaveCount(2);
+  await row.getByTestId("trace-select").uncheck();
+});
