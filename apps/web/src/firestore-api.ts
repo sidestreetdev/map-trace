@@ -18,6 +18,7 @@ import {
   toTraceSummary,
   type UserView,
 } from "@map-trace/core";
+import type { ImportedTrace, TraceImport } from "@map-trace/core/backup-import";
 import {
   collection,
   type DocumentReference,
@@ -39,6 +40,7 @@ import {
 import type {
   AllTraces,
   DamagedTrace,
+  ImportCounts,
   SavedTrace,
   SelectionSummary,
   TraceApi,
@@ -47,6 +49,7 @@ import type {
   TraceSummary,
 } from "./api.ts";
 import { isRejection, REJECTED_MESSAGE, toUserError } from "./firestore-errors.ts";
+import { CreateResult, importTraces } from "./firestore-import.ts";
 import { TraceConflictError, TraceStoreError } from "./store-errors.ts";
 
 const SECOND_MS = 1000;
@@ -191,7 +194,7 @@ class FirestoreTraceStore implements TraceApi {
       const usedColors = this.#listLoaded().map(([, trace]) => trace.color);
       const content = buildNewTrace(structuredClone(input), { usedColors });
       const id = crypto.randomUUID();
-      const access = { owner: this.#uid, managers: [], editors: [], readers: [] };
+      const access = this.#newAccess();
       const version = 1;
       await this.#write(() =>
         setDoc(this.#traceRef(id), {
@@ -354,6 +357,80 @@ class FirestoreTraceStore implements TraceApi {
     });
   }
 
+  // ---------- Import ----------
+
+  /** Each write is a turn of its own, so the app can still answer other calls during a long import. */
+  async importTraces(data: TraceImport, onProgress: (counts: ImportCounts) => void): Promise<ImportCounts> {
+    try {
+      await this.#runInTurn(() => this.#load());
+      return await importTraces(
+        data,
+        {
+          uid: this.#uid,
+          hasTrace: (id) => this.#traces.has(id),
+          createGroup: (group) => this.#runInTurn(() => this.#importGroup(group)),
+          changeView: (change) => this.#runInTurn(() => this.#changeView(change)),
+          createTrace: (id, trace) => this.#runInTurn(() => this.#importTrace(id, trace)),
+        },
+        onProgress,
+      );
+    } catch (err) {
+      // A write can be done although its answer did not arrive, so the memory can be wrong.
+      this.#loadedAt = null;
+      throw err;
+    }
+  }
+
+  async #importGroup({ id, name, createdAt }: TraceGroup): Promise<boolean> {
+    const isAdded = await this.#transact(async (transaction) => {
+      const snapshot = await this.#getIn(transaction, this.#groupRef(id));
+      if (snapshot.exists()) return false;
+      transaction.set(snapshot.ref, { name, createdAt: Timestamp.fromDate(new Date(createdAt)) });
+      return true;
+    });
+    if (isAdded) this.#groups.set(id, { name, createdAt });
+    return isAdded;
+  }
+
+  async #changeView(change: (view: UserView) => UserView): Promise<void> {
+    this.#view = await this.#transact(async (transaction) => {
+      const next = change(readUserView(await this.#getIn(transaction, this.#userRef())));
+      transaction.set(this.#userRef(), next);
+      return next;
+    });
+  }
+
+  /** The rules accept version 1 only for a new document, so this write cannot replace a trace. */
+  async #importTrace(id: string, { content, createdAt, updatedAt }: ImportedTrace): Promise<CreateResult> {
+    const access = this.#newAccess();
+    const version = 1;
+    try {
+      await setDoc(this.#traceRef(id), {
+        ...toStoredTraceContent(content),
+        ...access,
+        version,
+        createdAt: Timestamp.fromDate(new Date(createdAt)),
+        updatedAt: Timestamp.fromDate(new Date(updatedAt)),
+      });
+    } catch (err) {
+      if (!isRejection(err)) throw toUserError(err);
+      return (await this.#canRead(id)) ? CreateResult.Exists : CreateResult.Rejected;
+    }
+    this.#remember(id, { ...content, ...access, version, createdAt, updatedAt });
+    return CreateResult.Added;
+  }
+
+  async #canRead(id: string): Promise<boolean> {
+    try {
+      const snapshot = await getDoc(this.#traceRef(id));
+      if (snapshot.exists()) this.#traces.set(id, this.#parseIfChanged(id, snapshot));
+      return snapshot.exists();
+    } catch (err) {
+      if (isRejection(err)) return false;
+      throw toUserError(err);
+    }
+  }
+
   // ---------- Memory ----------
 
   /** Runs one task at a time, so a slow load cannot replace the result of a newer change. */
@@ -477,6 +554,10 @@ class FirestoreTraceStore implements TraceApi {
   }
 
   // ---------- Firestore ----------
+
+  #newAccess() {
+    return { owner: this.#uid, managers: [], editors: [], readers: [] };
+  }
 
   #traceRef(id: string): DocumentReference {
     return doc(this.#db, "traces", id);

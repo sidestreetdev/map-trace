@@ -118,7 +118,13 @@ const accessView =
   accessAdmin &&
   createAccessView({ admin: accessAdmin, onOpen: () => go(ACCESS_HASH), onClose: () => go("#/") });
 
-const backupPanel = createBackupPanel(api);
+const backupPanel = createBackupPanel({
+  api,
+  email: account?.email,
+  onImported: () => {
+    if (!edit) route();
+  },
+});
 
 let edit: EditState | null = null;
 

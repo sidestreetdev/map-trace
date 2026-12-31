@@ -18,6 +18,10 @@ export interface StoreTestContext
   passTime: (ms: number) => void;
   /** Each request fails, as in a browser with no network. */
   disconnect: () => void;
+  /** After `count` more writes, the server answers each write with an error, for example 429 at the daily limit. */
+  rejectWritesAfter: (count: number, httpStatus: number) => void;
+  /** Writes work again. */
+  acceptWrites: () => void;
   /** Runs `action` one time, directly before the next request whose URL has `urlPart`. */
   beforeNextRequest: (urlPart: string, action: () => Promise<unknown>) => void;
 }
@@ -28,12 +32,14 @@ export function useStoreTestContext(): StoreTestContext {
   let clockOffsetMs = 0;
   let requestCount = 0;
   let isConnected = true;
+  let writeLimit: { count: number; httpStatus: number } | null = null;
   let interruption: { urlPart: string; action: () => Promise<unknown> } | null = null;
 
   beforeEach(() => {
     setLogLevel("silent");
     clockOffsetMs = 0;
     isConnected = true;
+    writeLimit = null;
     interruption = null;
     const realFetch = globalThis.fetch;
     // Firestore Lite takes `fetch` when a tab opens, so the replacement must be there before that.
@@ -44,6 +50,12 @@ export function useStoreTestContext(): StoreTestContext {
         const { action } = interruption;
         interruption = null;
         await action();
+      }
+      if (writeLimit && String(input).includes(":commit") && writeLimit.count-- <= 0) {
+        return Response.json(
+          { error: { message: "Rejected by the test." } },
+          { status: writeLimit.httpStatus },
+        );
       }
       return realFetch(input, init);
     });
@@ -88,6 +100,12 @@ export function useStoreTestContext(): StoreTestContext {
     },
     disconnect: () => {
       isConnected = false;
+    },
+    rejectWritesAfter: (count, httpStatus) => {
+      writeLimit = { count, httpStatus };
+    },
+    acceptWrites: () => {
+      writeLimit = null;
     },
     beforeNextRequest: (urlPart, action) => {
       interruption = { urlPart, action };
