@@ -158,3 +158,17 @@ compares it to find the reason. A color change in a different tab also causes a 
 
 Changes of the order and the groups run in transactions, so two tabs do not lose the changes of each other. If both
 tabs change the order, the last one wins.
+
+## Backup file
+
+The free plan of Firestore has no managed backups, so the app exports all traces to one JSON file. The code is in
+`packages/core/src/backup.ts`, and both versions of the app use it.
+
+- The file has a format name and a format version. An app that does not know the version rejects the file.
+- The traces are in the custom order, so the file needs no positions.
+- The lengths and areas are only for `make compare-backups`. Other code must calculate them again from the points.
+- The file has no owner and no addresses.
+- With Firestore, an export reads all data again, because the list in memory can be 5 minutes old. It costs one read for
+  each trace and group.
+- An export has all traces that the account can see. If sharing exists later, this includes the traces of other people.
+  A person who imports such a file becomes the owner of a copy.

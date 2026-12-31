@@ -661,3 +661,15 @@ body[data-screen] #panel {
   flex: 1;
   min-width: 0;
 }
+.backup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.backup p {
+  margin: 0;
+  white-space: pre-line;
+}
+.backup p:empty {
+  display: none;
+}

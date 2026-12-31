@@ -37,6 +37,7 @@ import {
   where,
 } from "firebase/firestore/lite";
 import type {
+  AllTraces,
   DamagedTrace,
   SavedTrace,
   SelectionSummary,
@@ -141,9 +142,7 @@ class FirestoreTraceStore implements TraceApi {
   groups(): Promise<TraceGroup[]> {
     return this.#runInTurn(async () => {
       await this.#loadIfOlderThan(LIST_MAX_AGE_MS);
-      return [...this.#groups]
-        .map(([id, group]) => toTraceGroup(id, group))
-        .sort((a, b) => byText(a.name.toLowerCase(), b.name.toLowerCase()) || byText(a.id, b.id));
+      return this.#listGroups();
     });
   }
 
@@ -161,6 +160,16 @@ class FirestoreTraceStore implements TraceApi {
         this.#listLoaded().map(([id, trace]) => ({ id, ...trace })),
         ids,
       );
+    });
+  }
+
+  loadAll(): Promise<AllTraces> {
+    return this.#runInTurn(async () => {
+      await this.#load();
+      return {
+        traces: this.#listLoaded().map(([id, trace]) => this.#toAppTrace(id, trace)),
+        groups: this.#listGroups(),
+      };
     });
   }
 
@@ -441,6 +450,12 @@ class FirestoreTraceStore implements TraceApi {
 
   #listLoaded(): [string, LoadedTrace][] {
     return [...this.#traces].flatMap(([id, { trace }]) => (trace ? [[id, trace]] : []));
+  }
+
+  #listGroups(): TraceGroup[] {
+    return [...this.#groups]
+      .map(([id, group]) => toTraceGroup(id, group))
+      .sort((a, b) => byText(a.name.toLowerCase(), b.name.toLowerCase()) || byText(a.id, b.id));
   }
 
   #placeTraces(): Map<string, TracePlacement> {

@@ -1,4 +1,11 @@
-import type { SelectionSummary, Trace, TraceGroup, TraceInput, TraceSummary } from "@map-trace/core/types";
+import type {
+  AllTraces,
+  SelectionSummary,
+  Trace,
+  TraceGroup,
+  TraceInput,
+  TraceSummary,
+} from "@map-trace/core/types";
 
 export type * from "@map-trace/core/types";
 
@@ -33,7 +40,9 @@ export interface DamagedTrace {
 /** The calls that the app makes to its trace store. A rejected promise has a message for the user. */
 export interface TraceApi {
   list(): Promise<TraceSummary[]>;
-  /** The traces that the last `list` left out. */
+  /** All traces with their points, and all groups, as they are on the server now. */
+  loadAll(): Promise<AllTraces>;
+  /** The traces that the last `list` or `loadAll` left out. */
   damagedTraces(): DamagedTrace[];
   get(id: string): Promise<SavedTrace>;
   create(trace: TraceInput): Promise<SavedTrace>;
@@ -63,6 +72,10 @@ async function callForTrace(method: string, url: string, body?: unknown): Promis
 
 export const api: TraceApi = {
   list: () => call<TraceSummary[]>("GET", "/api/traces"),
+  loadAll: async () => {
+    const [summaries, groups] = await Promise.all([api.list(), api.groups()]);
+    return { traces: await Promise.all(summaries.map(({ id }) => api.get(id))), groups };
+  },
   damagedTraces: () => [],
   get: (id) => callForTrace("GET", `/api/traces/${id}`),
   create: (trace) => callForTrace("POST", "/api/traces", trace),
