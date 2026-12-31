@@ -91,6 +91,15 @@ describe("readTraceImport", () => {
     ]);
   });
 
+  it("rejects a name that the rules do not accept", () => {
+    const name = "🌾".repeat(101);
+    const text = exportText([trace(1, { name })], [{ ...GROUP, name }]);
+    expect(findProblems(text)).toEqual([
+      expect.stringMatching(/^Group .* Its name is too long/),
+      expect.stringMatching(/^Trace .* Its name is too long/),
+    ]);
+  });
+
   it("rejects a ring that crosses itself", () => {
     const [a, b, c, d] = [FIELD[0], FIELD[2], FIELD[4], FIELD[6]];
     const text = exportText([trace(1, { paths: [[a, c, b, d, a]] as never })]);

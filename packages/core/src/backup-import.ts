@@ -8,6 +8,8 @@ import type { TraceGroup } from "./types.ts";
 const MAX_GEOMETRY_LENGTH = 900_000;
 // A document has at most 1 MiB. The rest is for the owner, the dates, and the other small fields.
 const MAX_CONTENT_BYTES = 1_040_000;
+// The rules count UTF-16 units in the emulator, so an emoji counts as two. The other checks count it as one.
+const MAX_NAME_UNITS = 200;
 // The clocks of two computers are never equal. The rules make the final decision about a date in the future.
 const CLOCK_TOLERANCE_MS = 5 * 60 * 1000;
 
@@ -54,6 +56,10 @@ function buildImportedTrace(trace: BackupTrace, createId: () => string): Importe
   return { id, groupId, createdAt, updatedAt, content };
 }
 
+function findNameProblem(name: string): string | null {
+  return name.length > MAX_NAME_UNITS ? "Its name is too long. An emoji counts as two characters." : null;
+}
+
 function findDateProblem(
   { createdAt, updatedAt }: { createdAt: string; updatedAt?: string },
   now: number,
@@ -72,13 +78,15 @@ export function readTraceImport(
 ): TraceImport {
   const { backup, problems } = inspectBackup(text);
   for (const group of backup.groups) {
-    const problem = findDateProblem(group, now);
-    if (problem) problems.push(`Group "${group.name}": ${problem}`);
+    for (const problem of [findNameProblem(group.name), findDateProblem(group, now)]) {
+      if (problem) problems.push(`Group "${group.name}": ${problem}`);
+    }
   }
   const traces = backup.traces.flatMap((trace) => {
     const label = traceLabel(trace.name);
-    const dateProblem = findDateProblem(trace, now);
-    if (dateProblem) problems.push(`${label}: ${dateProblem}`);
+    for (const problem of [findNameProblem(trace.name), findDateProblem(trace, now)]) {
+      if (problem) problems.push(`${label}: ${problem}`);
+    }
     try {
       return [buildImportedTrace(trace, createId)];
     } catch (err) {

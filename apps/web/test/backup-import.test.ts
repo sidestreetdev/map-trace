@@ -79,7 +79,6 @@ describe("import into an empty account", () => {
   });
 
   it("accepts the longest permitted name with emoji, and HTML as plain text", async () => {
-    // An emoji has a length of 2 in JavaScript, and the limit is 200.
     const names = ["🌾".repeat(100), "<img src=x onerror=alert(1)>"];
     await importInto(openTab("owner"), exportText(names.map((name, i) => trace(i + 1, { name }))));
     expect((await exportFrom(openTab("owner"))).traces.map((t: { name: string }) => t.name)).toEqual(names);
