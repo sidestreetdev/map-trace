@@ -11,19 +11,16 @@ import {
   signOut,
   type User,
 } from "firebase/auth";
-import { getFirestore } from "firebase/firestore/lite";
-import { hasAppAccess } from "./access.ts";
+import { type Firestore, getFirestore } from "firebase/firestore/lite";
+import { hasAppAccess, readAccessRole, verifiedAddressOf } from "./access.ts";
+import { createAccessAdmin } from "./access-admin.ts";
+import { showAccessRequest } from "./access-request-screen.ts";
+import { hasOpenAccessRequest, requestAccess } from "./access-requests.ts";
+import { AccessRole } from "./access-types.ts";
 import { createFirestoreApi } from "./firestore-api.ts";
 import { toLoginMessage } from "./login-errors.ts";
 import type { Account, Session } from "./session.ts";
-import {
-  closeScreen,
-  type LoginChoice,
-  showLoading,
-  showLogin,
-  showNoAccess,
-  showRetry,
-} from "./session-screens.ts";
+import { closeScreen, type LoginChoice, showLoading, showLogin, showRetry } from "./session-screens.ts";
 
 export async function openFirebaseSession(): Promise<Session> {
   showLoading();
@@ -59,11 +56,12 @@ export async function openFirebaseSession(): Promise<Session> {
   reloadOnAccountChange(auth, user.uid);
   const email = user.email ?? "";
   const account = { email, signOut: () => signOut(auth), hasAccess: () => hasAppAccess(db, user) };
-  await waitForAccess(account);
+  const role = await waitForAccess({ account, db, user });
   closeScreen();
   return {
     api: createFirestoreApi({ db, user: { uid: user.uid, email } }),
     account,
+    accessAdmin: role === AccessRole.Admin ? createAccessAdmin({ db, adminEmail: email }) : null,
     storageKey: (name) => `map-trace.${name}.${user.uid}`,
   };
 }
@@ -102,16 +100,34 @@ function reloadOnAccountChange(auth: Auth, uid: string): void {
   });
 }
 
-/** Never returns for an account without access. The person can only sign out or reload the page. */
-async function waitForAccess(account: Account): Promise<void> {
+/** Returns only when the account has access. Until then, the person can request access and check again. */
+async function waitForAccess({
+  account,
+  db,
+  user,
+}: {
+  account: Account;
+  db: Firestore;
+  user: User;
+}): Promise<AccessRole> {
+  let isRecheck = false;
   for (;;) {
+    let hasOpenRequest: boolean;
     try {
-      if (await account.hasAccess()) return;
+      const role = await readAccessRole(db, user);
+      if (role) return role;
+      hasOpenRequest = await hasOpenAccessRequest(db, user);
     } catch (err) {
       await showRetry({ message: (err as Error).message, account });
       continue;
     }
-    showNoAccess(account);
-    await new Promise(() => {});
+    await showAccessRequest({
+      account,
+      isAddressVerified: verifiedAddressOf(user) !== null,
+      hasOpenRequest,
+      isRecheck,
+      sendRequest: () => requestAccess(db, user),
+    });
+    isRecheck = true;
   }
 }

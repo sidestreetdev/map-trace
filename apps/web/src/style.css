@@ -620,3 +620,37 @@ body[data-screen] #panel {
 .maplibregl-map {
   font-family: var(--ss-font-sans);
 }
+.access {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.access h2 {
+  font-size: 16px;
+  margin: 0;
+}
+.access ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.access li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.access .address {
+  overflow-wrap: anywhere;
+}
+.access-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.access-form .field {
+  flex: 1;
+  min-width: 0;
+}

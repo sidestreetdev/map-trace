@@ -10,6 +10,7 @@ import {
   samePoint,
   traceDistanceM,
 } from "@map-trace/geo";
+import { ACCESS_HASH, createAccessView } from "./access-screen.ts";
 import type { DamagedTrace, SavedTrace, Section, Trace, TraceGroup, TraceSummary } from "./api.ts";
 import {
   acceptsNewPoints,
@@ -107,11 +108,14 @@ const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as
 const panel = $<HTMLElement>("#panel-content");
 
 // With login, nothing below runs before the user logs in with an account that has access.
-const { api, account, storageKey } = await openSession();
+const { api, account, accessAdmin, storageKey } = await openSession();
 if (account) {
   const signOut = () => account.signOut().catch((err) => toast(failureMessage("Could not sign out", err)));
   showAccountBar({ email: account.email, onSignOut: () => leaveEditor(signOut) });
 }
+const accessView =
+  accessAdmin &&
+  createAccessView({ admin: accessAdmin, onOpen: () => go(ACCESS_HASH), onClose: () => go("#/") });
 
 let edit: EditState | null = null;
 
@@ -415,6 +419,7 @@ function esc(s: string) {
 // #/            list of traces
 // #/new         new trace
 // #/trace/<id>  edit a saved trace
+// #/access      access list, only for an admin
 
 async function route() {
   const hash = location.hash || "#/";
@@ -434,6 +439,10 @@ async function route() {
     } catch (err) {
       showList(failureMessage("Could not open the trace", err));
     }
+  } else if (hash === ACCESS_HASH && accessView) {
+    closeEditor();
+    accessView.show(panel);
+    showSelection(false);
   } else {
     showList();
   }
@@ -483,12 +492,16 @@ async function isAccessLost(): Promise<boolean> {
   }
 }
 
-async function showList(error?: string) {
+function closeEditor() {
   edit = null;
   traceMap.drawShapes([], [], "none");
   traceMap.drawHandles([], [], null, false);
   traceMap.setLabels(LabelSet.Edit, []);
   drawSelection();
+}
+
+async function showList(error?: string) {
+  closeEditor();
   panel.innerHTML = `
     <header class="bar"><h1>Traces</h1>
       <div class="row">
@@ -565,6 +578,7 @@ async function showList(error?: string) {
   updateSelectionButtons();
   updateTotals();
   showSelection(false);
+  accessView?.loadRequestCountOnce();
 }
 
 let totalsRequest = 0;

@@ -9,7 +9,7 @@ export interface LoginChoice {
 const content = () => document.querySelector("#panel-content") as HTMLElement;
 
 /** The parts of a screen. Text goes in as text, so an address cannot add HTML. */
-function element<K extends keyof HTMLElementTagNameMap>(
+export function element<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   properties: Partial<HTMLElementTagNameMap[K]> & { testId?: string },
   children: Node[] = [],
@@ -73,7 +73,10 @@ function signOutButton(account: Account): HTMLButtonElement {
   return element("button", { textContent: "Sign out", testId: "sign-out", onclick: () => account.signOut() });
 }
 
-export function showNoAccess(account: Account): void {
+export function showNoAccess(
+  account: Account,
+  { details, buttons }: { details: Node[]; buttons: Node[] },
+): void {
   showScreen("no-access-screen", [
     element("h1", { textContent: "No access" }),
     element("p", {}, [
@@ -84,9 +87,8 @@ export function showNoAccess(account: Account): void {
       }),
       new Text(". This account does not have access to map-trace."),
     ]),
-    element("p", { className: "muted", textContent: "If you get access later, reload this page." }),
-    // The button to request access goes in this row.
-    element("div", { className: "row" }, [signOutButton(account)]),
+    ...details,
+    element("div", { className: "row" }, [...buttons, signOutButton(account)]),
   ]);
 }
 

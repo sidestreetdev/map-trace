@@ -20,7 +20,10 @@ export function connectToEmulators({ auth, db }: { auth: Auth; db: Firestore }):
 }
 
 /** The login emulator accepts plain JSON as a Google token. This needs no popup and no internet. */
-export async function signInLocally(auth: Auth, { googleId, email }: LocalAccount): Promise<void> {
-  const token = JSON.stringify({ sub: googleId, email, email_verified: true });
+export async function signInLocally(
+  auth: Auth,
+  { googleId, email, isVerified }: LocalAccount,
+): Promise<void> {
+  const token = JSON.stringify({ sub: googleId, email, email_verified: isVerified });
   await signInWithCredential(auth, GoogleAuthProvider.credential(token));
 }
