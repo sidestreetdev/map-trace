@@ -41,7 +41,8 @@ The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/po
 ## Access model
 
 This model is for the version with login, which keeps traces in Firestore. `make up` starts the version without login.
-The browser talks to Firestore directly, so the security rules in `packages/firestore/firestore.rules` are the only protection of the data.
+The browser talks to Firestore directly, so the security rules in `packages/firestore/firestore.rules` are the only
+protection of the data.
 
 A person logs in with Google. The rules use only a verified address, in lowercase. The document `config/access` holds the
 mode of the app. In `list` mode, only the accounts in `access` can use the app. In `open` mode, each Google account can.
@@ -90,14 +91,16 @@ publish a site without login or with the fake accounts. The app loads the Fireba
 - The login uses a popup, because Safari blocks the storage that a redirect needs.
 - After the login, the app reads the access documents of the account. An account without access gets its own screen. A
   network error gets a different screen, with a button to try again.
+- If the server denies the list later, the app checks the access again. It reloads the page only if the access is gone.
+  Otherwise it shows an error, because an automatic reload can repeat without an end and use up the daily limit.
 - After a sign-out or an account change, each open tab reloads. Only a reload makes sure that no data of the earlier
   account stays in memory. A network error or a failed refresh of the login token causes no reload.
 - With login, the `localStorage` keys of the selection, the open groups, and the open sections end with the user id. The
-  list removes unknown ids from these keys, so with a common key, one account changes the view of the other. The keys hold
-  only ids and stay after a sign-out.
+  list removes unknown ids from these keys, so with a common key, one account changes the view of the other. The keys
+  hold only ids and stay after a sign-out.
 
-If a save reaches the server but its answer is lost, the next save finds a conflict with the first one. The edits stay on
-the screen.
+If a save reaches the server but its answer is lost, the next save finds a conflict with the first one. The edits stay
+on the screen.
 
 ## Firestore store
 
@@ -113,9 +116,9 @@ The free plan has a daily limit for reads, so the store keeps the loaded traces 
 - A document is parsed again only if its version changed.
 
 Each trace that the store gives has a version. The editor keeps the version that the user opened and gives it to the
-save, which sends this version plus 1. Thus a later read of the trace cannot hide a conflict. The rules give the same error for a version conflict, a missing
-role, and a deleted trace. After this error, the store loads the list again and compares it to find the reason. A color
-change in a different tab also causes a conflict.
+save, which sends this version plus 1. Thus a later read of the trace cannot hide a conflict. The rules give the same
+error for a version conflict, a missing role, and a deleted trace. After this error, the store loads the list again and
+compares it to find the reason. A color change in a different tab also causes a conflict.
 
 Changes of the order and the groups run in transactions, so two tabs do not lose the changes of each other. If both
 tabs change the order, the last one wins.

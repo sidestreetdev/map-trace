@@ -109,7 +109,8 @@ A client of these rules must do the following:
 ## The Firestore store
 
 `createFirestoreApi` in `apps/web/src/firestore-api.ts` gives the same calls as the HTTP `api` object. The interface
-`TraceApi` in `apps/web/src/api.ts` names them. The app uses it in a build with login. [Design choices](design.md#login) says which build that is.
+`TraceApi` in `apps/web/src/api.ts` names them. The app uses it in a build with login. [Design choices](design.md#login)
+says which build that is.
 
 - `update` takes the version that the user opened. If a different tab, device, or person saved the trace after that,
   `update` fails with a `TraceConflictError`.
