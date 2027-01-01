@@ -1,4 +1,4 @@
-// No Firebase import here, because the build without login also loads the access screen.
+// No Firebase import here, because the access screen is in the first file of the page, and Firebase loads later.
 
 export enum AccessRole {
   User = "user",

@@ -10,11 +10,9 @@
     "lint": "biome check . && tsc -b",
     "fmt": "biome check --write .",
     "test": "vitest run --project unit",
-    "test:api": "vitest run --project api",
     "test:store": "vitest run --project store",
     "test:build": "vitest run --project build",
-    "e2e": "playwright test --project http",
-    "e2e:login": "playwright test --project login"
+    "e2e": "playwright test"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.10",
@@ -22,8 +20,5 @@
     "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
-  },
-  "allowScripts": {
-    "esbuild@0.28.2": true
   }
 }

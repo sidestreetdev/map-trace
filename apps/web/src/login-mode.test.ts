@@ -14,13 +14,13 @@ const EMULATORS = {
 };
 
 describe("resolveLoginMode", () => {
-  it("gives no login without variables", () => {
-    expect(resolveLoginMode({})).toBe("none");
+  it("rejects a build without variables", () => {
+    expect(() => resolveLoginMode({})).toThrow("The app needs a login");
   });
 
-  it("gives no login if each variable is empty", () => {
+  it("rejects a build if each variable is empty", () => {
     const empty = Object.fromEntries(Object.keys(FIREBASE).map((name) => [name, ""]));
-    expect(resolveLoginMode(empty)).toBe("none");
+    expect(() => resolveLoginMode(empty)).toThrow("The app needs a login");
   });
 
   it("gives the Firebase login with the four variables", () => {

@@ -12,7 +12,6 @@ COPY --chown=dev:dev package.json package-lock.json ./
 COPY --chown=dev:dev packages/core/package.json packages/core/
 COPY --chown=dev:dev packages/geo/package.json packages/geo/
 COPY --chown=dev:dev packages/firestore/package.json packages/firestore/
-COPY --chown=dev:dev apps/api/package.json apps/api/
 COPY --chown=dev:dev apps/web/package.json apps/web/
 RUN npm ci --workspace @map-trace/firestore --include-workspace-root \
   && npx firebase setup:emulators:firestore

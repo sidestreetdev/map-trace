@@ -46,8 +46,8 @@ describe("the build output", () => {
     expect(findTexts(await buildApp(EMULATORS), FAKE_ACCOUNT_TEXTS)).toEqual(FAKE_ACCOUNT_TEXTS);
   });
 
-  it("has no Firebase code and no fake account without variables", async () => {
-    expect(findTexts(await buildApp({}), [FIREBASE_TEXT, "firebase", ...FAKE_ACCOUNT_TEXTS])).toEqual([]);
+  it("does not exist without variables", async () => {
+    await expect(buildApp({})).rejects.toThrow("The app needs a login");
   });
 
   it("does not exist if a Firebase variable is missing", async () => {

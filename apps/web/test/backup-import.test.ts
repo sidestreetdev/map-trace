@@ -37,7 +37,7 @@ const ALL_SKIPPED = { addedTraces: 0, skippedTraces: 3, addedGroups: 0, skippedG
 const PERMANENT_ERROR = 501;
 
 async function importInto(tab: TraceApi, text = FILE) {
-  return tab.importTraces?.(readTraceImport(text, { now: Date.now() }), () => {});
+  return tab.importTraces(readTraceImport(text, { now: Date.now() }), () => {});
 }
 
 /** The export without its date. */

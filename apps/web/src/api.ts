@@ -10,19 +10,6 @@ import type {
 
 export type * from "@map-trace/core/types";
 
-async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(url, {
-    method,
-    headers: body === undefined ? {} : { "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const detail = await res.json().catch(() => ({}) as { message?: string });
-    throw new Error(detail.message ?? `${method} ${url} failed: ${res.status}`);
-  }
-  return (res.status === 204 ? undefined : await res.json()) as T;
-}
-
 /** A trace as it was at one save. */
 export interface SavedTrace extends Trace {
   /** Each save changes it, so the store can tell if somebody else saved the trace in the meantime. */
@@ -74,38 +61,7 @@ export interface TraceApi {
   removeGroup(id: string): Promise<void>;
   /**
    * Adds the traces and groups that the account does not have, and changes no others. After a failure, another import of
-   * the same data adds the rest. The version without login has no import.
+   * the same data adds the rest.
    */
-  importTraces?(data: TraceImport, onProgress: (counts: ImportCounts) => void): Promise<ImportCounts>;
+  importTraces(data: TraceImport, onProgress: (counts: ImportCounts) => void): Promise<ImportCounts>;
 }
-
-/** The HTTP API has no versions. The last save wins. */
-const HTTP_VERSION = 0;
-
-async function callForTrace(method: string, url: string, body?: unknown): Promise<SavedTrace> {
-  return { ...(await call<Trace>(method, url, body)), version: HTTP_VERSION };
-}
-
-export const api: TraceApi = {
-  list: () => call<TraceSummary[]>("GET", "/api/traces"),
-  loadAll: async () => {
-    const [summaries, groups] = await Promise.all([api.list(), api.groups()]);
-    return { traces: await Promise.all(summaries.map(({ id }) => api.get(id))), groups };
-  },
-  damagedTraces: () => [],
-  get: (id) => callForTrace("GET", `/api/traces/${id}`),
-  create: (trace) => callForTrace("POST", "/api/traces", trace),
-  update: ({ id }, trace) => callForTrace("PUT", `/api/traces/${id}`, trace),
-  setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
-  setSectionColor: (traceId, sectionId, color) =>
-    call<TraceSummary>("PATCH", `/api/traces/${traceId}/sections/${sectionId}`, { color }),
-  summarize: (ids: string[]) => call<SelectionSummary>("POST", "/api/traces/summary", { ids }),
-  reorder: (ids: string[]) => call<void>("PUT", "/api/traces/order", { ids }),
-  remove: (id: string) => call<void>("DELETE", `/api/traces/${id}`),
-  setGroup: (id: string, groupId: string | null) =>
-    call<TraceSummary>("PATCH", `/api/traces/${id}`, { groupId }),
-  groups: () => call<TraceGroup[]>("GET", "/api/groups"),
-  createGroup: (name: string) => call<TraceGroup>("POST", "/api/groups", { name }),
-  renameGroup: (id: string, name: string) => call<TraceGroup>("PATCH", `/api/groups/${id}`, { name }),
-  removeGroup: (id: string) => call<void>("DELETE", `/api/groups/${id}`),
-};

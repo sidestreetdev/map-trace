@@ -27,7 +27,7 @@ const describeCounts = ({ addedTraces, skippedTraces, addedGroups, skippedGroups
 export interface BackupPanelOptions {
   api: TraceApi;
   /** The address of the account that gets the imported traces. */
-  email: string | undefined;
+  email: string;
   /** Runs after each import, also after one that stopped in the middle. */
   onImported: () => void;
 }
@@ -119,11 +119,11 @@ export function createBackupPanel({ api, email, onImported }: BackupPanelOptions
   async function importAll(data: TraceImport) {
     let addedCount = 0;
     try {
-      const counts = await api.importTraces?.(data, ({ addedTraces, skippedTraces }) => {
+      const counts = await api.importTraces(data, ({ addedTraces, skippedTraces }) => {
         addedCount = addedTraces;
         status.textContent = `Importing… ${addedTraces + skippedTraces} of ${countOf(data.traces.length, "trace")}`;
       });
-      return counts ? describeCounts(counts) : "";
+      return describeCounts(counts);
     } catch (err) {
       const reason = (err as Error).message;
       throw new Error(
@@ -136,11 +136,7 @@ export function createBackupPanel({ api, email, onImported }: BackupPanelOptions
   }
 
   return element("section", { className: "backup", testId: "backup" }, [
-    element(
-      "div",
-      { className: "row" },
-      api.importTraces ? [exportButton, importButton, fileInput] : [exportButton],
-    ),
+    element("div", { className: "row" }, [exportButton, importButton, fileInput]),
     confirmation,
     status,
     error,

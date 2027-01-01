@@ -1,4 +1,4 @@
-# Development tools: unit tests, lint, format, API tests, Vite, and Playwright.
+# Development tools: unit tests, lint, format, Vite, and Playwright.
 # Build context: repository root.
 
 # The digest lets a build with a full cache run without a request to the registry.
@@ -11,7 +11,6 @@ COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node packages/core/package.json packages/core/
 COPY --chown=node:node packages/geo/package.json packages/geo/
 COPY --chown=node:node packages/firestore/package.json packages/firestore/
-COPY --chown=node:node apps/api/package.json apps/api/
 COPY --chown=node:node apps/web/package.json apps/web/
 RUN npm ci
 
@@ -30,7 +29,7 @@ RUN chmod 777 /app
 USER node
 COPY --chown=node:node playwright.config.ts playwright.site.config.ts ./
 COPY --chown=node:node e2e e2e
-# The login tests use the fake accounts of `make dev`.
+# The tests use the fake accounts of `make dev`.
 COPY --chown=node:node apps/web/dev apps/web/dev
 COPY --chown=node:node apps/web/src/local-accounts.ts apps/web/src/
 COPY --chown=node:node e2e-site e2e-site

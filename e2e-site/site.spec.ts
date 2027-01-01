@@ -35,17 +35,9 @@ test("a script has the Firebase project id of the build", () => {
   expect(code.includes(FAKE_PROJECT_ID)).toBe(true);
 });
 
-test("the page opens with no failed request to its own server and no API request", async ({
-  page,
-  baseURL,
-}) => {
+test("the page opens with no failed request to its own server", async ({ page, baseURL }) => {
   const failedPaths: string[] = [];
-  const apiPaths: string[] = [];
   await page.route(/arcgisonline\.com/, (route) => route.abort());
-  page.on("request", (request) => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith("/api/")) apiPaths.push(pathname);
-  });
   page.on("response", (response) => {
     const { origin, pathname } = new URL(response.url());
     if (origin === baseURL && !response.ok()) failedPaths.push(pathname);
@@ -56,7 +48,6 @@ test("the page opens with no failed request to its own server and no API request
   await page.waitForLoadState("networkidle");
 
   expect(failedPaths).toEqual([]);
-  expect(apiPaths).toEqual([]);
 });
 
 test("the login screen has only the Google button and no fake account", async ({ page }) => {

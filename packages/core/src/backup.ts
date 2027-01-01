@@ -84,7 +84,7 @@ export function buildBackup({ traces, groups }: AllTraces, exportedAt: Date): Ba
         id: t.id,
         name: t.name,
         color: t.color,
-        // The HTTP version reads the groups and the traces separately, so a group can be deleted in between.
+        // The groups and the traces do not load in one request, so a group can be deleted in between.
         groupId: t.groupId !== null && groupIds.has(t.groupId) ? t.groupId : null,
         createdAt: t.createdAt,
         updatedAt: t.updatedAt,
