@@ -613,13 +613,15 @@ body[data-screen] #panel {
   border-radius: 4px;
   background: rgb(17 24 39 / 0.8);
   color: #fff;
-  /* Smaller than the kit scale, so that labels of neighbor sections do not overlap as soon. */
+  /* Smaller than the kit scale, so that more labels have room at their anchors. */
   font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
 }
-.section-labels-hidden .section-label {
-  display: none;
+/* Not display: none, because the placement of the labels needs their sizes. */
+.section-labels-hidden .section-label,
+.section-label.no-room {
+  visibility: hidden;
 }
 .traces li[data-id]:has(> .sections) {
   flex-wrap: wrap;
