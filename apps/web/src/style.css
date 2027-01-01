@@ -485,14 +485,18 @@ body[data-screen] #panel {
   display: none;
 }
 
-.overlay-toggle {
+.map-toggle {
   font-weight: 600;
   font-size: 13px;
 }
-.overlay-toggle[aria-pressed="false"] {
+.map-toggle svg {
+  display: block;
+  margin: auto;
+}
+.map-toggle[aria-pressed="false"] {
   opacity: 0.45;
 }
-.maplibregl-ctrl-group button.overlay-toggle {
+.maplibregl-ctrl-group button.map-toggle {
   color: #111827;
   background: #fff;
   border: 0;
@@ -601,6 +605,9 @@ body[data-screen] #panel {
   font-size: 12px;
   white-space: nowrap;
   pointer-events: none;
+}
+.section-labels-hidden .section-label {
+  display: none;
 }
 .traces li[data-id]:has(> .sections) {
   flex-wrap: wrap;

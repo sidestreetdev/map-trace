@@ -29,41 +29,60 @@ const OVERLAY_LAYERS = [
 ];
 const ESRI_REFERENCE = "https://server.arcgisonline.com/ArcGIS/rest/services/Reference";
 
-function overlayVisibility(): "visible" | "none" {
+const SECTION_LABELS_KEY = "map-trace.section-labels";
+const SECTION_LABELS_HIDDEN_CLASS = "section-labels-hidden";
+const TAG_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"
+  stroke-linejoin="round" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9z" /><circle cx="8" cy="8" r="1.5" /></svg>`;
+
+/** A toggle is on until the user turns it off. */
+function isToggleOn(storageKey: string): boolean {
   try {
-    return localStorage.getItem(OVERLAY_KEY) === "0" ? "none" : "visible";
+    return localStorage.getItem(storageKey) !== "0";
   } catch {
-    return "visible";
+    return true;
   }
 }
 
-/** Button that turns the boundaries and place names layer on and off. The choice survives a reload. */
-class OverlayControl implements IControl {
+interface ToggleOptions {
+  title: string;
+  /** HTML inside the button. */
+  content: string;
+  testId: string;
+  storageKey: string;
+  /** Runs after each click. The owner of the map sets the first state, because the style is not loaded yet. */
+  apply(map: MapLibreMap, on: boolean): void;
+}
+
+/** Map button that turns something on and off. The choice survives a reload. */
+class ToggleControl implements IControl {
   private el = document.createElement("div");
   // Kept here too, so the toggle still works when storage is blocked.
-  private visible = overlayVisibility() === "visible";
+  private on: boolean;
+
+  constructor(private options: ToggleOptions) {
+    this.on = isToggleOn(options.storageKey);
+  }
 
   onAdd(map: MapLibreMap) {
+    const { title, content, testId, storageKey, apply } = this.options;
     this.el.className = "maplibregl-ctrl maplibregl-ctrl-group";
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "overlay-toggle";
-    button.dataset.testid = "overlay-toggle";
-    button.title = "Boundaries and place names";
-    button.setAttribute("aria-label", button.title);
-    button.textContent = "Aa";
-    button.setAttribute("aria-pressed", String(this.visible));
+    button.className = "map-toggle";
+    button.dataset.testid = testId;
+    button.title = title;
+    button.setAttribute("aria-label", title);
+    button.innerHTML = content;
+    button.setAttribute("aria-pressed", String(this.on));
     button.addEventListener("click", () => {
-      this.visible = !this.visible;
+      this.on = !this.on;
       try {
-        localStorage.setItem(OVERLAY_KEY, this.visible ? "1" : "0");
+        localStorage.setItem(storageKey, this.on ? "1" : "0");
       } catch {
         // Storage can be blocked.
       }
-      for (const l of OVERLAY_LAYERS) {
-        map.setLayoutProperty(l.id, "visibility", this.visible ? "visible" : "none");
-      }
-      button.setAttribute("aria-pressed", String(this.visible));
+      apply(map, this.on);
+      button.setAttribute("aria-pressed", String(this.on));
     });
     this.el.append(button);
     return this.el;
@@ -73,6 +92,33 @@ class OverlayControl implements IControl {
     this.el.remove();
   }
 }
+
+const overlayVisibility = (on: boolean): "visible" | "none" => (on ? "visible" : "none");
+
+const createOverlayControl = () =>
+  new ToggleControl({
+    title: "Boundaries and place names",
+    content: "Aa",
+    testId: "overlay-toggle",
+    storageKey: OVERLAY_KEY,
+    apply(map, on) {
+      for (const l of OVERLAY_LAYERS) map.setLayoutProperty(l.id, "visibility", overlayVisibility(on));
+    },
+  });
+
+/** Hides the labels with a class on the map, so labels that a later redraw adds are hidden too. */
+function applySectionLabelsVisibility(map: MapLibreMap, on: boolean) {
+  map.getContainer().classList.toggle(SECTION_LABELS_HIDDEN_CLASS, !on);
+}
+
+const createSectionLabelsControl = () =>
+  new ToggleControl({
+    title: "Section labels",
+    content: TAG_ICON,
+    testId: "section-labels-toggle",
+    storageKey: SECTION_LABELS_KEY,
+    apply: applySectionLabelsVisibility,
+  });
 
 // Esri World Imagery needs no API key. Esri's terms require this attribution.
 const SATELLITE_STYLE = {
@@ -108,7 +154,7 @@ const SATELLITE_STYLE = {
       id: l.id,
       type: "raster" as const,
       source: l.id,
-      layout: { visibility: overlayVisibility() },
+      layout: { visibility: overlayVisibility(isToggleOn(OVERLAY_KEY)) },
     })),
   ],
 };
@@ -218,7 +264,9 @@ export class TraceMap {
       touchPitch: false,
     });
     this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
-    this.map.addControl(new OverlayControl(), "top-right");
+    this.map.addControl(createOverlayControl(), "top-right");
+    this.map.addControl(createSectionLabelsControl(), "top-right");
+    applySectionLabelsVisibility(this.map, isToggleOn(SECTION_LABELS_KEY));
     this.map.addControl(new ScaleControl({ unit: "imperial" }), "bottom-right");
 
     // One-shot: centers once and shows a dot. No tracking, so it never feeds the trace editor.

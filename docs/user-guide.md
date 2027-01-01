@@ -165,6 +165,11 @@ The panel shows each section live with its area and its perimeter, and the map s
 section. For a divided trace, the panel shows "Total fence" (the ring plus every divider, each counted once) and
 "Total area".
 
+A label can cover the place where you want to click. To hide all section labels on the map, click the tag button below
+the "Aa" button. Click it again to show them. You can do this at any time, also while you draw a divider. The button
+changes only the map: the names and areas stay in the panel. The labels show by default. The browser keeps your choice
+in `localStorage` (key `map-trace.section-labels`), so it survives a reload.
+
 To change a divider, you can do these things:
 
 - Drag a divider point to move it. If you drop a divider end near the boundary or another divider, it snaps onto that
@@ -190,5 +195,5 @@ agree, and it shows the names of the sections that the save deletes.
 In the trace list, a trace with sections has an arrow. Click it to show the sections as rows under the trace. The
 browser keeps the open traces in `localStorage` (key `map-trace.sections-open`). Each section row has a checkbox. A
 selected section draws as its own polygon in the color of its trace. The section names show on the map when the trace
-or the section is selected. "Select all" selects traces only. A section stays in its trace, so the group of a section
-is the group of its trace.
+or the section is selected, unless you hide the labels. "Select all" selects traces only. A section stays in its trace,
+so the group of a section is the group of its trace.
