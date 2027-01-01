@@ -42,16 +42,18 @@ test-build: ## Make sure that a production build has a login and no fake account
 test-rules: ## Run the Firestore security rule tests
 	$(DEV_COMPOSE) run --rm --build test-rules
 
+# `run --build` builds the image of the test only after its dependencies run, and it can start them a second time. So
+# test-store and e2e build all images first. `run` then starts the dependencies and waits until they are healthy.
 test-store: ## Run the Firestore store tests with the security rules, against a temporary emulator
 	@trap '$(TEST_STORE_COMPOSE) --profile test down' EXIT; \
-	$(TEST_STORE_COMPOSE) up -d --build --wait test-emulator \
-	  && $(TEST_STORE_COMPOSE) run --rm --build test-store
+	$(TEST_STORE_COMPOSE) build --with-dependencies test-store \
+	  && $(TEST_STORE_COMPOSE) run --rm test-store
 
 e2e: ## Run Playwright tests in Chromium, against temporary emulators
 	@mkdir -p test-results/app
 	@trap '$(E2E_COMPOSE) --profile test down' EXIT; \
-	$(E2E_COMPOSE) up -d --build --wait test-web \
-	  && $(E2E_COMPOSE) run --rm --build $(AS_HOST_USER) e2e
+	$(E2E_COMPOSE) build --with-dependencies e2e \
+	  && $(E2E_COMPOSE) run --rm $(AS_HOST_USER) e2e
 
 # Without this check, a build with only the emulator variables publishes the fake accounts. The variables go to the
 # container by name only, so that no value is in a command or a log. The emulator variables also go in, because the Vite

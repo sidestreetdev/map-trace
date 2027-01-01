@@ -21,6 +21,9 @@ never build an image yourself. The tests never use the data of `make dev`.
 
 After the first run, all targets work offline.
 
+CI runs the same targets on new machines, so each CI job builds its images again. To make these builds shorter, CI first
+sets Docker to its classic image store. Your computer does not need this change.
+
 If a Playwright test fails, its screenshot and trace are in `test-results/`.
 
 The unit tests compare the math against fixed values from sources outside this code. Each value has a comment that names

@@ -1,0 +1,17 @@
+name: Use the classic image store
+description: Make Docker store new images without compression, which makes each build shorter.
+
+# The default of the runner, the containerd image store, compresses each new layer and then unpacks it again. For the
+# three images of `make e2e` this took about 30 s more than the classic store, with the restart of Docker included.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        configuration=/etc/docker/daemon.json
+        current=$(cat "$configuration" 2>/dev/null || echo '{}')
+        jq '.features["containerd-snapshotter"] = false' <<<"$current" | sudo tee "$configuration"
+        sudo systemctl restart docker
+        # If Docker ignores the setting, the builds still pass but are slow. So the step fails.
+        docker info --format '{{.Driver}}' | grep -qx overlay2
