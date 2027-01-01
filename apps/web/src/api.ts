@@ -1,3 +1,4 @@
+import type { TraceImport } from "@map-trace/core/backup-import";
 import type {
   AllTraces,
   SelectionSummary,
@@ -37,6 +38,14 @@ export interface DamagedTrace {
   isOwned: boolean;
 }
 
+/** What an import did until now. The account already had the skipped traces and groups. */
+export interface ImportCounts {
+  addedTraces: number;
+  skippedTraces: number;
+  addedGroups: number;
+  skippedGroups: number;
+}
+
 /** The calls that the app makes to its trace store. A rejected promise has a message for the user. */
 export interface TraceApi {
   list(): Promise<TraceSummary[]>;
@@ -61,6 +70,11 @@ export interface TraceApi {
   renameGroup(id: string, name: string): Promise<TraceGroup>;
   /** The traces of the group stay, ungrouped. */
   removeGroup(id: string): Promise<void>;
+  /**
+   * Adds the traces and groups that the account does not have, and changes no others. After a failure, another import of
+   * the same data adds the rest. The version without login has no import.
+   */
+  importTraces?(data: TraceImport, onProgress: (counts: ImportCounts) => void): Promise<ImportCounts>;
 }
 
 /** The HTTP API has no versions. The last save wins. */

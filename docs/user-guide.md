@@ -177,6 +177,37 @@ place. The version with login has no other backup.
 
 If the stored data of a trace is damaged, the file does not have this trace. The app then shows its name.
 
+### Import a backup
+
+Only the version with login has an import. Use it to restore a backup, or to
+[move your traces](#move-your-traces-from-the-version-without-login).
+
+1. Log in with the account that must get the traces.
+2. Click "Import a backup" below the trace list, and select the file.
+3. Read the number of traces and groups and the address of the account. Then click "Import".
+
+The app checks the full file before it saves anything. If the file has a problem, the app shows it and adds nothing.
+After the import, the app shows how many traces and groups it added and skipped.
+
+- An import never changes or deletes a trace that you have. It skips each trace and group of the file that you already
+  have, also if you changed it after the backup.
+- A trace that you deleted after the backup comes back.
+- The dates, colors, names, sections, groups, and custom order are the same as in the file. The app calculates the
+  lengths and areas again.
+- If the import stops, for example because of the network, import the same file again. This adds the rest.
+- The imported traces belong to your account.
+
+### Move your traces from the version without login
+
+Do these steps on the computer that has the version without login.
+
+1. Get the newest source code, and run `make up`. This keeps your traces and adds the export button.
+2. Open the app, and click "Export all traces". Keep this file.
+3. Open the version with login, log in, and [import the file](#import-a-backup).
+4. Click "Export all traces" in the version with login.
+5. Compare the two files with `make compare-backups`. The command shows "No differences" if the move is complete. If your
+   account had other traces before, the command shows them as differences.
+
 To compare two of these files, see [Compare two backups](development.md#compare-two-backups).
 
 ## Boundaries and place names

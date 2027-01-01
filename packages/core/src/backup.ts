@@ -114,6 +114,12 @@ function findLimitProblem(
 
 const countBytes = (text: string) => new TextEncoder().encode(text).length;
 
+/** Lets the app reject a file before it reads the file into memory. Throws InvalidBackupError. */
+export function assertBackupSize(byteCount: number): void {
+  const problem = findLimitProblem({ traces: [], groups: [] }, byteCount);
+  if (problem) throw new InvalidBackupError([problem]);
+}
+
 /** Throws InvalidBackupError if the backup is too large to import again. */
 export function toBackupText(backup: Backup): string {
   const text = JSON.stringify({ format: BACKUP_FORMAT, formatVersion: BACKUP_FORMAT_VERSION, ...backup });
@@ -210,8 +216,7 @@ function parseFile(text: string): Record<string, unknown> & { traces: unknown[];
   };
   const byteCount = countBytes(text);
   // Before JSON.parse, because a very large file can stop the browser.
-  const sizeProblem = findLimitProblem({ traces: [], groups: [] }, byteCount);
-  if (sizeProblem) fail(sizeProblem);
+  assertBackupSize(byteCount);
   let file: unknown;
   try {
     file = JSON.parse(text);

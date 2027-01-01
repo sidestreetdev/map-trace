@@ -118,7 +118,14 @@ const accessView =
   accessAdmin &&
   createAccessView({ admin: accessAdmin, onOpen: () => go(ACCESS_HASH), onClose: () => go("#/") });
 
-const backupPanel = createBackupPanel(api);
+const backupPanel = createBackupPanel({
+  api,
+  email: account?.email,
+  onImported: () => {
+    // The user can open a different screen during the import. The list loads again when they return to it.
+    if (backupPanel.isConnected) showList();
+  },
+});
 
 let edit: EditState | null = null;
 

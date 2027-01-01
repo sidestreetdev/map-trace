@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./backup": "./src/backup.ts",
+    "./backup-import": "./src/backup-import.ts",
     "./color": "./src/color.ts",
     "./types": "./src/types.ts"
   },

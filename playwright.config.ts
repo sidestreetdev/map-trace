@@ -15,9 +15,12 @@ export default defineConfig({
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
   },
-  // `make e2e` and `make e2e-login` each start the app version that their project needs.
+  // The make targets start the app version that their project needs.
   projects: [
-    { name: "http", testIgnore: "login/**", use: chromium },
+    { name: "http", testIgnore: ["login/**", "move/**"], use: chromium },
     { name: "login", testMatch: "login/**/*.spec.ts", use: chromium },
+    // `make e2e-move` runs these two, one after the other.
+    { name: "move-export", testMatch: "move/export.spec.ts", use: chromium },
+    { name: "move-import", testMatch: "move/import.spec.ts", use: chromium },
   ],
 });
