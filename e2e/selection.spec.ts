@@ -90,7 +90,7 @@ test("select two traces, change a color, and unselect one", async ({ page }) => 
   await expect.poll(() => drawnSelection(page)).toEqual({ [b.id]: b.color });
 });
 
-test("the totals line follows the selection", async ({ page, request }) => {
+test("the totals line follows the selection", async ({ page, store }) => {
   // The big ring holds the small one, so the covered area is the area of the big ring.
   const big = backupTrace({
     id: testId(1),
@@ -159,7 +159,7 @@ test("the totals line follows the selection", async ({ page, request }) => {
   // A deleted trace leaves the totals when the list loads again.
   await row(page, small.id).getByTestId("trace-select").check();
   await expect(totals).toHaveText(/^1 selected /);
-  await deleteStoredTrace(request, small.id);
+  await deleteStoredTrace(store, small.id);
   await page.reload();
   await expect(row(page, big.id)).toBeVisible();
   await expect(totals).toBeHidden();

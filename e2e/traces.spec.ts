@@ -175,10 +175,10 @@ test("a conflict between two tabs keeps the edits until the user discards them",
 
 test("the list names a damaged trace, and its owner deletes it after a confirmation", async ({
   page,
-  request,
+  store,
 }) => {
   await createTrace(page, "Broken fence");
-  await patchOnlyTrace(request, "geometry", "not JSON");
+  await patchOnlyTrace(store, "geometry", "not JSON");
   await page.goto("/");
   await page.reload();
   const damaged = page.getByTestId("damaged-traces");

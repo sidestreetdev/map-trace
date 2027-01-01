@@ -29,7 +29,7 @@ RUN chmod 777 /app
 USER node
 COPY --chown=node:node playwright.config.ts playwright.site.config.ts ./
 COPY --chown=node:node e2e e2e
-# The tests use the fake accounts of `make dev`.
+# The tests use the fake accounts and the demo project of `make dev`.
 COPY --chown=node:node apps/web/dev apps/web/dev
-COPY --chown=node:node apps/web/src/local-accounts.ts apps/web/src/
+COPY --chown=node:node apps/web/src/local-accounts.ts apps/web/src/local-project.ts apps/web/src/
 COPY --chown=node:node e2e-site e2e-site

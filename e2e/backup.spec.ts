@@ -16,10 +16,10 @@ import {
   traceRow,
 } from "./fixtures.ts";
 
-test("an export names the damaged traces that the file does not have", async ({ page, request }) => {
+test("an export names the damaged traces that the file does not have", async ({ page, store }) => {
   await logInToList(page, Login.User);
   await createTrace(page, "Broken fence");
-  await patchOnlyTrace(request, "geometry", "not JSON");
+  await patchOnlyTrace(store, "geometry", "not JSON");
   await page.goto("/");
   await page.reload();
   await expect(page.getByTestId("damaged-traces")).toContainText("Broken fence");

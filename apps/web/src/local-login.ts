@@ -1,14 +1,14 @@
 import { type Auth, connectAuthEmulator, GoogleAuthProvider, signInWithCredential } from "firebase/auth";
 import { connectFirestoreEmulator, type Firestore } from "firebase/firestore/lite";
 import type { LocalAccount } from "./local-accounts.ts";
+import { readLocalProjectId } from "./local-project.ts";
 
 export { LOCAL_ACCOUNTS } from "./local-accounts.ts";
 
-/** A project id that starts with `demo-` can never reach real data. */
 export const LOCAL_FIREBASE_CONFIG = {
   apiKey: "demo",
   authDomain: "localhost",
-  projectId: "demo-map-trace",
+  projectId: readLocalProjectId(),
 };
 
 export function connectToEmulators({ auth, db }: { auth: Auth; db: Firestore }): void {

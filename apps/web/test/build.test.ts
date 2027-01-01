@@ -2,6 +2,7 @@ import { fileURLToPath } from "node:url";
 import { build, type Rolldown } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LOCAL_ACCOUNTS } from "../src/local-accounts.ts";
+import { PROJECT_ID_VARIABLE } from "../src/local-project.ts";
 
 const FIREBASE = {
   VITE_FIREBASE_API_KEY: "test-api-key",
@@ -44,6 +45,15 @@ describe("the build output", () => {
   // Proves that the search in the test above can find the fake accounts.
   it("has the fake accounts with the emulator variables", async () => {
     expect(findTexts(await buildApp(EMULATORS), FAKE_ACCOUNT_TEXTS)).toEqual(FAKE_ACCOUNT_TEXTS);
+  });
+
+  it("cannot select a project at run time with the Firebase variables", async () => {
+    expect(findTexts(await buildApp(FIREBASE), [PROJECT_ID_VARIABLE])).toEqual([]);
+  });
+
+  // Proves that the search in the test above can find the code that selects a project.
+  it("can select a demo project at run time with the emulator variables", async () => {
+    expect(findTexts(await buildApp(EMULATORS), [PROJECT_ID_VARIABLE])).toEqual([PROJECT_ID_VARIABLE]);
   });
 
   it("does not exist without variables", async () => {

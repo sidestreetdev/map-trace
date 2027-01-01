@@ -37,11 +37,11 @@ test("a person without access sees their address and can sign out", async ({ pag
 
 test("a user who loses the access while the app is open sees the no-access screen", async ({
   page,
-  request,
+  store,
 }) => {
   await page.clock.install();
   await logInToList(page, Login.User);
-  await removeAccess(request, "user@example.com");
+  await removeAccess(store, "user@example.com");
   await page.getByTestId("new-trace").click();
   // After this time, the list comes from the server again.
   await page.clock.fastForward(HOUR_MS / 10);
