@@ -1,0 +1,26 @@
+# Temporary: measures the number of Playwright workers. Remove before the merge.
+name: Measure e2e
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  measure:
+    name: ${{ matrix.mode }}-w${{ matrix.workers }}-r${{ matrix.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [tests, files]
+        workers: [1, 2, 3, 4]
+        run: [1, 2, 3]
+        exclude:
+          - { mode: files, workers: 1 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/use-classic-image-store
+      - run: |
+          sed -i -E 's/workers: [0-9]+/workers: ${{ matrix.workers }}/; s/fullyParallel: .*/fullyParallel: ${{ matrix.mode == 'tests' }},/; s/retries: .*/retries: 0,/' playwright.config.ts
+          cat playwright.config.ts; nproc; grep -m1 'model name' /proc/cpuinfo
+      - run: make e2e
