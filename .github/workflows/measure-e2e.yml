@@ -5,22 +5,25 @@ on:
 permissions:
   contents: read
 jobs:
-  measure:
-    name: ${{ matrix.mode }}-w${{ matrix.workers }}-r${{ matrix.run }}
+  paired:
+    name: paired-m${{ matrix.machine }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        mode: [tests, files]
-        workers: [1, 2, 3, 4]
-        run: [1, 2, 3]
-        exclude:
-          - { mode: files, workers: 1 }
+        machine: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/use-classic-image-store
       - run: |
-          sed -i -E 's/workers: [0-9]+/workers: ${{ matrix.workers }}/; s/fullyParallel: .*/fullyParallel: ${{ matrix.mode == 'tests' }},/; s/retries: .*/retries: 0,/' playwright.config.ts
-          cat playwright.config.ts; nproc; grep -m1 'model name' /proc/cpuinfo
-      - run: make e2e
+          grep -m1 'model name' /proc/cpuinfo
+          variants=(true:1 true:2 true:3 true:4 false:3 false:4)
+          failed=0
+          for i in 0 1 2 3 4 5; do
+            v=${variants[$(( (i + ${{ matrix.machine }}) % 6 ))]}
+            sed -i -E "s/workers: [0-9]+/workers: ${v#*:}/; s/fullyParallel: .*/fullyParallel: ${v%:*},/; s/retries: .*/retries: 0,/" playwright.config.ts
+            echo "VARIANT $v"
+            make e2e || { echo "VARIANT-FAILED $v"; failed=1; }
+          done
+          exit $failed
