@@ -34,7 +34,9 @@ function compareSections(oldSections: BackupSection[], newSections: BackupSectio
   return oldSections.flatMap((before, i) => {
     const after = newSections[i] as BackupSection;
     const label = `section "${before.name}"`;
+    const colorOf = (section: BackupSection) => section.color ?? "the color of the trace";
     return [
+      ...(before.color === after.color ? [] : [`${label} color: ${colorOf(before)} -> ${colorOf(after)}`]),
       ...(isEqual(before.anchor, after.anchor)
         ? []
         : [`${label} anchor: ${before.anchor.join(", ")} -> ${after.anchor.join(", ")}`]),

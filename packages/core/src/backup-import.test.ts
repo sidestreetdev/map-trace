@@ -33,9 +33,9 @@ describe("readTraceImport", () => {
     expect(data.traces[1]?.content).toMatchObject({ paths, dividers, distanceM, areaAcres, isClosed: true });
   });
 
-  it("keeps the order, names, and anchors of the sections", () => {
+  it("keeps the order, names, colors, and anchors of the sections", () => {
     const sections = dividedTrace(1)
-      .sections.map((s, i) => ({ ...s, name: `Field ${i}` }))
+      .sections.map((s, i) => ({ ...s, name: `Field ${i}`, color: i === 0 ? "#123456" : null }))
       .reverse();
     const [imported] = read(exportText([dividedTrace(1, { sections })])).traces;
     expect(imported?.content.sections.map(({ id: _, ...s }) => s)).toEqual(
