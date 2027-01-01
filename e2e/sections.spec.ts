@@ -163,11 +163,9 @@ test("hidden labels stay hidden after edits, in a different trace, and after a r
   await expect(labels(page)).toHaveCount(2);
   await expectNoVisibleLabel(page);
 
-  // A hidden label has no position, so the test shows the labels for a moment.
-  await labelsToggle(page).click();
+  // A hidden label keeps its place on the map.
   const label = await labels(page).first().boundingBox();
   if (!label) throw new Error("label not found");
-  await labelsToggle(page).click();
   await page.getByTestId("new-trace").click();
   // The list shows the same labels, so only the name field proves that the editor is open and takes map clicks.
   await expect(page.getByTestId("trace-name")).toBeVisible();
