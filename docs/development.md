@@ -10,7 +10,7 @@ You need only Docker with Docker Compose, and `make`. Node.js, Java, and the tes
 make test        # unit tests: geo math, trace rules, sections, totals, stored form, editor, formats, sort
 make test-rules  # Firestore security rule tests, with their own emulator
 make test-store  # tests of the Firestore store with the real rules, against a temporary emulator
-make test-build  # production builds: a login and no fake accounts, and no build without the login variables
+make test-build  # production builds: a login, no fake accounts, a fixed project, and no build without the login variables
 make e2e         # Playwright tests of the app in Chromium, against temporary emulators
 make lint        # Biome and TypeScript checks
 make fmt         # format the source files and fix lint issues
@@ -30,8 +30,24 @@ The unit tests compare the math against fixed values from sources outside this c
 its source: the GeographicLib documentation, the WGS84 definition, or a one-time PostGIS query.
 
 The Playwright tests block the Esri tiles. They click by pixel on the map and read the numbers in the side panel, so
-they need no satellite images. Each test deletes the data of the emulators first. The location tests set a fixed
-position and a fixed permission state, so they need no real GPS.
+they need no satellite images. The location tests set a fixed position and a fixed permission state, so they need no
+real GPS.
+
+### Parallel Playwright tests
+
+`make e2e` runs several tests at the same time, with one set of emulators. Playwright starts a number of processes, the
+workers, and each worker runs one test at a time. `workers` in `playwright.config.ts` sets the number.
+
+- Each worker has its own Firestore project, for example `demo-map-trace-0`. Each test first deletes the data of that
+  project only. A test fails if the app sends a Firestore request to a different project.
+- Before its first test, each worker makes sure that the real security rules permit and deny requests in its project.
+- All workers share the fake accounts, because the login emulator ignores the project of a browser request. Do not
+  delete or change an account in a test, because this can end the login of a different worker.
+- The Firestore emulator accepts a login token of a different project. The production service rejects such a token. The
+  tests do not cover this check.
+
+The tests set the project with a global variable of the page, `__LOCAL_PROJECT_ID__`. Only a build with the emulators
+reads it. `make test-build` makes sure that a production build does not contain it.
 
 ## Run the development stack
 
