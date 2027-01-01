@@ -48,12 +48,12 @@ describe("the build output", () => {
   });
 
   it("cannot select a project at run time with the Firebase variables", async () => {
-    expect(await buildApp(FIREBASE)).not.toContain(PROJECT_ID_VARIABLE);
+    expect(findTexts(await buildApp(FIREBASE), [PROJECT_ID_VARIABLE])).toEqual([]);
   });
 
   // Proves that the search in the test above can find the code that selects a project.
   it("can select a demo project at run time with the emulator variables", async () => {
-    expect(await buildApp(EMULATORS)).toContain(PROJECT_ID_VARIABLE);
+    expect(findTexts(await buildApp(EMULATORS), [PROJECT_ID_VARIABLE])).toEqual([PROJECT_ID_VARIABLE]);
   });
 
   it("does not exist without variables", async () => {
