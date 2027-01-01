@@ -12,6 +12,7 @@ import {
   StoredDataError,
   summarizeSelection,
   type TracePlacement,
+  toStoredSections,
   toStoredTraceContent,
   toTrace,
   toTraceGroup,
@@ -59,6 +60,7 @@ export const LIST_MAX_AGE_MS = 300 * SECOND_MS;
 export const TRACE_MAX_AGE_MS = 30 * SECOND_MS;
 
 const TRACE_NOT_FOUND = "Trace not found";
+const SECTION_NOT_FOUND = "Section not found";
 const GROUP_NOT_FOUND = "Group not found";
 
 export interface FirestoreApiOptions {
@@ -254,6 +256,37 @@ class FirestoreTraceStore implements TraceApi {
       const trace = { ...before, color: color.toLowerCase(), version: before.version + 1 };
       this.#remember(id, trace);
       return this.#toAppSummary(id, trace);
+    });
+  }
+
+  setSectionColor(traceId: string, sectionId: string, color: string | null): Promise<TraceSummary> {
+    return this.#runInTurn(async () => {
+      if (color !== null) assertColor(color);
+      await this.#requireTrace(traceId);
+      const changed = await this.#transact(
+        async (transaction) => {
+          const snapshot = await this.#getIn(transaction, this.#traceRef(traceId));
+          const current = this.#parseIfChanged(traceId, snapshot).trace;
+          if (!current) throw this.#badDataError();
+          if (!current.sections.some((s) => s.id === sectionId)) throw new TraceStoreError(SECTION_NOT_FOUND);
+          const sections = current.sections.map((s) =>
+            s.id === sectionId ? { ...s, color: color?.toLowerCase() ?? null } : s,
+          );
+          const version = current.version + 1;
+          // The rules accept a change of the sections only with a new updatedAt.
+          transaction.update(snapshot.ref, {
+            sections: toStoredSections(sections),
+            version,
+            updatedAt: serverTimestamp(),
+          });
+          return { ...current, sections, version };
+        },
+        { id: traceId, action: TraceAction.Edit },
+      );
+      const updatedAt = await this.#readServerTime(this.#traceRef(traceId), "updatedAt", changed.version);
+      const trace = { ...changed, updatedAt };
+      this.#remember(traceId, trace);
+      return this.#toAppSummary(traceId, trace);
     });
   }
 

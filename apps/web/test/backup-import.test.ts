@@ -25,7 +25,12 @@ const {
 } = useStoreTestContext();
 
 const line = (name: string) => ({ name, paths: OPEN, dividers: [], sections: [] });
-const FILE = exportText([dividedTrace(1), trace(2), trace(3)]);
+const DIVIDED = dividedTrace(1);
+const COLORED = {
+  ...DIVIDED,
+  sections: DIVIDED.sections.map((s, i) => (i === 0 ? { ...s, color: "#123456" } : s)),
+};
+const FILE = exportText([COLORED, trace(2), trace(3)]);
 const ALL_ADDED = { addedTraces: 3, skippedTraces: 0, addedGroups: 1, skippedGroups: 0 };
 const ALL_SKIPPED = { addedTraces: 0, skippedTraces: 3, addedGroups: 0, skippedGroups: 1 };
 // "Not implemented". Firestore tries a transaction again after most other errors, and that takes many seconds.
