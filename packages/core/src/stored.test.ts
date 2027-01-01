@@ -40,7 +40,18 @@ const toDocument = (content = divided) => ({
   updatedAt: timestamp(UPDATED_AT),
 });
 
+const colored = {
+  ...divided,
+  sections: divided.sections.map((s, i) => (i === 0 ? { ...s, color: "#123456" } : s)),
+};
+
 describe("toStoredTraceContent", () => {
+  it("writes a section color only for a section that has one", () => {
+    const [first, second] = toStoredTraceContent(colored).sections;
+    expect(first?.color).toBe("#123456");
+    expect(second).not.toHaveProperty("color");
+  });
+
   it("writes the geometry as text and the anchors as objects, with no rings", () => {
     const stored = toStoredTraceContent(divided);
     expect(JSON.parse(stored.geometry)).toEqual({ paths: divided.paths, dividers: divided.dividers });
@@ -67,7 +78,8 @@ describe("parseStoredTrace", () => {
   it.each([
     ["an open trace", buildFarm(OPEN)],
     ["a closed trace", buildFarm([FIELD])],
-    ["a divided trace", divided],
+    ["a divided trace without section colors", divided],
+    ["a divided trace with a section color", colored],
   ])("reads %s back with the exact same content", (_, content) => {
     expect(parseStoredTrace(toDocument(content))).toEqual({
       ...content,
@@ -99,6 +111,7 @@ describe("parseStoredTrace", () => {
     ["a negative distance", "distanceM", { distanceM: -1 }],
     ["a closed trace with no acres", "areaAcres", { areaAcres: null }],
     ["a section anchor in the array form", "sections", { sections: [{ ...first, anchor: S }, ...others] }],
+    ["a bad section color", "sections", { sections: [{ ...first, color: "red" }, ...others] }],
     ["a missing section", "sections", { sections: others }],
     [
       "an anchor outside its face",
@@ -148,7 +161,13 @@ describe("app types", () => {
     const summary = toTraceSummary("trace-1", loaded, placement);
     expect(summary).not.toHaveProperty("paths");
     expect(summary).not.toHaveProperty("dividers");
-    expect(Object.keys(summary.sections[0] ?? {})).toEqual(["id", "name", "areaAcres", "perimeterM"]);
+    expect(Object.keys(summary.sections[0] ?? {})).toEqual([
+      "id",
+      "name",
+      "color",
+      "areaAcres",
+      "perimeterM",
+    ]);
   });
 });
 

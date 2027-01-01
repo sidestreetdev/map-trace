@@ -98,6 +98,40 @@ describe("sections of a trace", () => {
     expect(splitEastWest(merged).west).toMatchObject({ id: olderWest?.id, name: olderWest?.name });
   });
 
+  describe("colors", () => {
+    const RED = "#ff0000";
+    const colorWest = (trace: TraceContent): TraceContent => {
+      const { west } = splitEastWest(trace);
+      return { ...trace, sections: trace.sections.map((s) => (s === west ? { ...s, color: RED } : s)) };
+    };
+
+    it("gives new sections no color of their own", () => {
+      expect(createField([[S, N]]).sections.map((s) => s.color)).toEqual([null, null]);
+    });
+
+    it("keeps the color when a save renames the section and moves the divider", () => {
+      const trace = colorWest(createField([[S, N]]));
+      const sections = trace.sections.map(({ id, anchor }) => ({ id, name: "Renamed", anchor }));
+      const saved = updateField(trace, { dividers: [[S, [-104.99955, 40.0003], N]], sections });
+      const { west, east } = splitEastWest(saved);
+      expect([west.color, east.color]).toEqual([RED, null]);
+    });
+
+    it("keeps the color of the section that stays after a merge", () => {
+      const trace = createField([
+        [S, CENTER, N],
+        [W, CENTER],
+      ]);
+      const numbered = {
+        ...trace,
+        sections: trace.sections.map((s, i) => ({ ...s, color: `#00000${i}` })),
+      };
+      const olderWest = numbered.sections.find((s) => s.anchor[0] < S[0]);
+      const merged = updateField(numbered, { dividers: [[S, CENTER, N]] });
+      expect(splitEastWest(merged).west.color).toBe(olderWest?.color);
+    });
+  });
+
   it("removes all sections when the last divider goes away", () => {
     const plain = updateField(createField([[S, N]]), { dividers: [] });
     expect(plain).toMatchObject({ sections: [], dividers: [] });

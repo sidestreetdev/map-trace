@@ -30,6 +30,8 @@ export class StoredDataError extends Error {
 export interface StoredSection {
   id: string;
   name: string;
+  /** Missing when the section uses the color of its trace. */
+  color?: string;
   /** An object, because Firestore does not allow an array in an array. */
   anchor: { lng: number; lat: number };
   areaAcres: number;
@@ -116,12 +118,23 @@ const isStoredSection = (value: unknown): value is StoredSection =>
   isRecord(value) &&
   isId(value.id) &&
   isName(value.name) &&
+  (value.color === undefined || isColor(value.color)) &&
   isRecord(value.anchor) &&
   isPoint([value.anchor.lng, value.anchor.lat]) &&
   isAmount(value.areaAcres) &&
   isAmount(value.perimeterM);
 const isStoredSectionList = (value: unknown): value is StoredSection[] =>
   Array.isArray(value) && value.every(isStoredSection);
+
+export const toStoredSections = (sections: Section[]): StoredSection[] =>
+  sections.map(({ id, name, color, anchor: [lng, lat], areaAcres, perimeterM }) => ({
+    id,
+    name,
+    ...(color === null ? {} : { color }),
+    anchor: { lng, lat },
+    areaAcres,
+    perimeterM,
+  }));
 
 export function toStoredTraceContent(content: TraceContent): StoredTraceContent {
   const { name, color, paths, dividers, isClosed, distanceM, areaAcres, sections } = content;
@@ -132,13 +145,7 @@ export function toStoredTraceContent(content: TraceContent): StoredTraceContent 
     isClosed,
     distanceM,
     areaAcres,
-    sections: sections.map(({ id, name, anchor: [lng, lat], areaAcres, perimeterM }) => ({
-      id,
-      name,
-      anchor: { lng, lat },
-      areaAcres,
-      perimeterM,
-    })),
+    sections: toStoredSections(sections),
   };
 }
 
@@ -169,9 +176,10 @@ function parseSections(fields: FieldReader, paths: Path[], dividers: Path[]): Se
   if (stored.length !== faces.length || owners.includes(null)) {
     fields.fail("sections", "The sections do not match the dividers.");
   }
-  return stored.map(({ id, name, areaAcres, perimeterM }, i) => ({
+  return stored.map(({ id, name, color, areaAcres, perimeterM }, i) => ({
     id,
     name,
+    color: color ?? null,
     areaAcres,
     perimeterM,
     anchor: anchors[i] as LngLat,
@@ -240,7 +248,13 @@ export function toTraceSummary(id: string, loaded: LoadedTrace, placement: Trace
   const { paths: _paths, dividers: _dividers, sections, ...summary } = toTrace(id, loaded, placement);
   return {
     ...summary,
-    sections: sections.map(({ id, name, areaAcres, perimeterM }) => ({ id, name, areaAcres, perimeterM })),
+    sections: sections.map(({ id, name, color, areaAcres, perimeterM }) => ({
+      id,
+      name,
+      color,
+      areaAcres,
+      perimeterM,
+    })),
   };
 }
 

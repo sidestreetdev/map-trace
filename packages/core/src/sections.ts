@@ -14,12 +14,13 @@ import { InvalidTraceError } from "./input.ts";
 import type { Section, SectionInput } from "./types.ts";
 
 /** A section that is already saved, without its measurements. */
-export type SavedSection = Pick<Section, "id" | "name" | "anchor">;
+export type SavedSection = Pick<Section, "id" | "name" | "color" | "anchor">;
 
 interface Candidate {
   /** Null for a section that is not saved yet. */
   id: string | null;
   name: string;
+  color: string | null;
   anchor: LngLat;
 }
 
@@ -56,13 +57,13 @@ function listCandidates(saved: SavedSection[], requested: SectionInput[] | undef
     throw new InvalidTraceError("A section id does not belong to this trace.");
   }
   // Saved sections keep their creation order, so the older one still wins a shared face.
-  const kept = saved.flatMap(({ id }) => {
+  const kept = saved.flatMap(({ id, color }) => {
     const section = requestedById.get(id);
-    return section ? [{ id, name: section.name, anchor: section.anchor }] : [];
+    return section ? [{ id, name: section.name, color, anchor: section.anchor }] : [];
   });
   const added = requested
     .filter((s) => s.id === undefined)
-    .map((s) => ({ id: null, name: s.name, anchor: s.anchor }));
+    .map((s) => ({ id: null, name: s.name, color: null, anchor: s.anchor }));
   return [...kept, ...added];
 }
 
@@ -93,6 +94,7 @@ export function computeSections({ ring, dividers, saved, requested, createId }: 
     const section: Section = {
       id: candidate?.id ?? createId(),
       name,
+      color: candidate?.color ?? null,
       anchor: candidate?.anchor ?? pointInside(face),
       areaAcres: ringAreaM2(face) / M2_PER_ACRE,
       perimeterM: pathDistanceM(face),
