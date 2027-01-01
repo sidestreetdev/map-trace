@@ -11,21 +11,24 @@ counts once.
 
 ## Run it
 
-You need Docker with Docker Compose.
+You need Docker with Docker Compose, and `make`.
 
 ```sh
-make up      # build and start; open http://localhost:8080
-make down    # stop; saved traces stay
+make dev        # build and start; open http://127.0.0.1:8081
+make dev-down   # stop; the data stays
 ```
 
-To use another port, run `make up WEB_PORT=9000`. Run `make help` to see every target, including `make clean`, which deletes all saved traces.
+This starts the app with emulators, which are local copies of the login and the database. Log in with one of the
+[fake accounts](docs/development.md#fake-accounts). Run `make help` to see every target.
+
+The published site uses Google login and Firestore. To publish your own site, see
+[Publish to GitHub Pages](docs/development.md#publish-to-github-pages).
 
 ## Learn more
 
 - [User guide](docs/user-guide.md): drawing, selecting, groups, sorting, and sections.
 - [Rules for rings and sections](docs/rules.md): when a trace counts as closed, and what dividers may do.
 - [Design choices](docs/design.md): the map, the math, and the stack.
-- [API and configuration](docs/api.md): endpoints and environment variables.
 - [Development](docs/development.md): tests and project layout.
 
 ## License

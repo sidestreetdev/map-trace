@@ -4,8 +4,6 @@ How to draw, show, group, sort and divide traces. Back to the [README](../README
 
 ## Log in
 
-This section is only for the version with login.
-
 1. Click "Log in with Google" and select your account. If the browser blocks the login window, allow pop-ups for the
    site.
 2. If the app says that your account does not have access, [request access](#request-access).
@@ -19,8 +17,6 @@ stay on the screen until you discard them.
 If the stored data of a trace is damaged, a box above the list shows its name. The owner can delete it there.
 
 ## Request access
-
-This section is only for the version with login.
 
 1. Log in, and click "Request access". The screen then says that your request is waiting for an admin.
 2. Come back later, and click "Check again" or reload the page. If an admin approved your request, the app opens.
@@ -105,14 +101,13 @@ more than 0.01 ac, the line also shows the sum, for example `41.8 ac (58.3 ac su
 cover the same ground, so the covered area counts it once when you select both. Open traces add to the distance but
 not to the area. If no selected trace is closed, the line shows no acres.
 
-The app keeps the selection in `localStorage` (key `map-trace.selection`). In the version with login, the keys of the
-selection, the open groups, and the open sections also contain your user id. Thus the selection stays when you open a
-trace in the editor, when you go back, and when you reload the page. Each browser has its own selection.
+The app keeps the selection in `localStorage` (key `map-trace.selection.<user id>`). Thus the selection stays when you
+open a trace in the editor, when you go back, and when you reload the page. Each browser has its own selection.
 
 The color is part of the trace and is stored in the database. Thus all browsers show the same color. A new trace gets
 a random color from a palette of 10 bright colors that show well on satellite imagery. The app picks a color that no
 other trace uses, while such a color remains. The palette has no white, because the overlay draws place names and
-borders in white. Traces that existed before colors got palette colors in the order that they were made.
+borders in white.
 
 The editor draws the open trace in its color. A new trace is yellow until the first save gives it a color. Other
 selected traces stay on the map while you edit, so you can draw next to them.
@@ -130,8 +125,8 @@ A group is a folder in the trace list. A trace is in one group or in no group. G
 5. To rename or delete a group, use the `⋯` menu on the group row. When you delete a group, its traces stay. They
    move to the ungrouped list.
 
-Click the arrow on a group row to expand or collapse the group. The browser keeps the open groups in `localStorage`
-(key `map-trace.groups-open`). A new group starts open.
+Click the arrow on a group row to expand or collapse the group. The browser keeps the open groups in `localStorage` (key
+`map-trace.groups-open.<user id>`). A new group starts open.
 
 Each group row has a checkbox. Select it to select every trace in the group. Clear it to deselect every trace in the
 group. To show only some traces of a group, expand the group and clear the checkboxes of the traces that you do not
@@ -173,14 +168,13 @@ change the selection, the colors, or the totals.
 
 Click "Export all traces" below the trace list. The browser downloads the file `map-trace-backup-<date>.json`. It has
 all traces with their points, dividers, sections, colors, dates, groups, and custom order. Keep the file in a safe
-place. The version with login has no other backup.
+place. The app has no other backup.
 
 If the stored data of a trace is damaged, the file does not have this trace. The app then shows its name.
 
 ### Import a backup
 
-Only the version with login has an import. Use it to restore a backup, or to
-[move your traces](#move-your-traces-from-the-version-without-login).
+Use an import to restore a backup. The app also reads the files of its older versions.
 
 1. Log in with the account that must get the traces.
 2. Click "Import a backup" below the trace list, and select the file.
@@ -197,18 +191,7 @@ After the import, the app shows how many traces and groups it added and skipped.
 - If the import stops, for example because of the network, import the same file again. This adds the rest.
 - The imported traces belong to your account.
 
-### Move your traces from the version without login
-
-Do these steps on the computer that has the version without login.
-
-1. Get the newest source code, and run `make up`. This keeps your traces and adds the export button.
-2. Open the app, and click "Export all traces". Keep this file.
-3. Open the version with login, log in, and [import the file](#import-a-backup).
-4. Click "Export all traces" in the version with login.
-5. Compare the two files with `make compare-backups`. The command shows "No differences" if the move is complete. If your
-   account had other traces before, the command shows them as differences.
-
-To compare two of these files, see [Compare two backups](development.md#compare-two-backups).
+To compare two backups, see [Compare two backups](development.md#compare-two-backups).
 
 ## Boundaries and place names
 
@@ -221,7 +204,7 @@ choice in `localStorage` (key `map-trace.overlay`), so it survives a reload.
 
 ## Divide a trace into sections
 
-The editor and the API check dividers against the [section rules](rules.md#section-rules).
+The editor and each save check dividers against the [section rules](rules.md#section-rules).
 
 A divider is an open line inside a closed ring. The dividers cut the ring into sections. Sections never overlap, and
 their areas add up to the area of the ring. Two neighbor sections share the divider between them. The trace name is
@@ -258,19 +241,19 @@ it, first move the divider end to a different point.
 
 ### Section names
 
-Each section stores an anchor, which is a point inside the section. After each save, the API computes the sections
-again from the ring and the dividers. Each stored section gets the face that holds its anchor. Thus a section keeps
-its name when you move a divider. The editor moves an anchor away from a divider that comes close to it.
+Each section stores an anchor, which is a point inside the section. Each save computes the sections again from the ring
+and the dividers. Each stored section gets the face that holds its anchor. Thus a section keeps its name when you move a
+divider. The editor moves an anchor away from a divider that comes close to it.
 
 A new section gets the name "Section N", with the lowest free number. If you delete a divider, two sections become
-one. The older section keeps its name, and the API deletes the other one. Before such a save, the editor asks you to
+one. The older section keeps its name, and the save deletes the other one. Before such a save, the editor asks you to
 agree, and it shows the names of the sections that the save deletes.
 
 In the trace list, a trace with sections has an arrow. Click it to show the sections as rows under the trace. The
-browser keeps the open traces in `localStorage` (key `map-trace.sections-open`). Each section row has a checkbox. A
-selected section draws as its own polygon. The section names show on the map when the trace
-or the section is selected, unless you hide the labels. "Select all" selects traces only. A section stays in its trace,
-so the group of a section is the group of its trace.
+browser keeps the open traces in `localStorage` (key `map-trace.sections-open.<user id>`). Each section row has a
+checkbox. A selected section draws as its own polygon. The section names show on the map when the trace or the section
+is selected, unless you hide the labels. "Select all" selects traces only. A section stays in its trace, so the group of
+a section is the group of its trace.
 
 ### Section colors
 
