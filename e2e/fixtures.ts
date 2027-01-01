@@ -1,16 +1,21 @@
 import {
   type APIRequestContext,
-  type Browser,
+  type BrowserContext,
   test as base,
   expect,
   type Locator,
   type Page,
 } from "@playwright/test";
-import { documentsUrl, EMULATOR_ADMIN, seedLocalAccess } from "../apps/web/dev/local-access.ts";
+import {
+  documentsRoot,
+  documentsUrl,
+  EMULATOR_ADMIN,
+  seedLocalAccess,
+} from "../apps/web/dev/local-access.ts";
+import { LOCAL_PROJECT_ID, PROJECT_ID_VARIABLE } from "../apps/web/src/local-project.ts";
+import { expectRulesApply } from "./rules-check.ts";
 
 export const FIRESTORE_URL = "http://127.0.0.1:8185";
-export const AUTH_URL = "http://127.0.0.1:9199";
-const DOCUMENTS_URL = documentsUrl(FIRESTORE_URL);
 
 export enum Login {
   Admin = "local-admin",
@@ -22,19 +27,90 @@ export enum Login {
 /** Errors that a test causes on purpose: blocked map tiles, and requests that the server denies or that do not arrive. */
 const EXPECTED_CONSOLE_ERROR = /arcgisonline|Failed to load resource|@firebase/;
 
-/** Each test starts with only the access list in the database, and fails if the app logs an unexpected error. */
-export const test = base.extend<{ emulators: undefined; pageErrors: undefined }>({
+/** Direct access to the Firestore data of the worker, without the app and without the rules. */
+interface ProjectStore {
+  request: APIRequestContext;
+  projectId: string;
+  url: string;
+}
+
+interface TestFixtures {
+  store: ProjectStore;
+  emulators: undefined;
+  pageErrors: undefined;
+  /** Connects the pages of a browser context to the project of the worker. */
+  connectToProject: (context: BrowserContext) => Promise<void>;
+  /** Opens the page of a different person, with its own login. The caller closes its context. */
+  openSecondBrowser: () => Promise<Page>;
+}
+
+interface WorkerFixtures {
+  projectId: string;
+}
+
+const storeUrl = (projectId: string) => documentsUrl({ emulatorUrl: FIRESTORE_URL, projectId });
+
+async function resetProject(projectId: string): Promise<void> {
+  const response = await fetch(storeUrl(projectId).replace("/v1/", "/emulator/v1/"), { method: "DELETE" });
+  expect(response.ok).toBe(true);
+  expect(await seedLocalAccess({ emulatorUrl: FIRESTORE_URL, projectId })).toBe(true);
+}
+
+/**
+ * Each worker has its own Firestore project, so tests can run at the same time. Each test starts with only the access
+ * list in that project, and fails if the app logs an unexpected error or uses a different project.
+ *
+ * All workers share the login accounts, because the login emulator ignores the project of a browser request. The
+ * accounts never change, so no test deletes them: a deletion ends the logins of the other workers.
+ */
+export const test = base.extend<TestFixtures, WorkerFixtures>({
+  projectId: [
+    // biome-ignore lint/correctness/noEmptyPattern: Playwright needs an object pattern here.
+    async ({}, use, { parallelIndex }) => {
+      const projectId = `${LOCAL_PROJECT_ID}-${parallelIndex}`;
+      await resetProject(projectId);
+      await expectRulesApply(storeUrl(projectId));
+      await use(projectId);
+    },
+    { scope: "worker" },
+  ],
+  store: async ({ request, projectId }, use) => {
+    await use({ request, projectId, url: storeUrl(projectId) });
+  },
   emulators: [
-    async ({ request }, use) => {
-      await request.delete(`${FIRESTORE_URL}/emulator${new URL(DOCUMENTS_URL).pathname}`);
-      await request.delete(`${AUTH_URL}/emulator/v1/projects/demo-map-trace/accounts`, {
-        headers: EMULATOR_ADMIN,
-      });
-      expect(await seedLocalAccess(FIRESTORE_URL)).toBe(true);
+    async ({ projectId }, use) => {
+      await resetProject(projectId);
       await use(undefined);
     },
     { auto: true },
   ],
+  connectToProject: async ({ projectId }, use) => {
+    const foreignRequests: string[] = [];
+    await use(async (context) => {
+      await context.addInitScript(([name, value]) => Object.assign(globalThis, { [name]: value }), [
+        PROJECT_ID_VARIABLE,
+        projectId,
+      ] as const);
+      context.on("request", (r) => {
+        const isForeign =
+          r.url().startsWith(FIRESTORE_URL) &&
+          !r.url().startsWith(`${FIRESTORE_URL}/v1/projects/${projectId}/`);
+        if (isForeign) foreignRequests.push(r.url());
+      });
+    });
+    expect(foreignRequests, "requests to the Firestore project of a different worker").toEqual([]);
+  },
+  context: async ({ context, connectToProject }, use) => {
+    await connectToProject(context);
+    await use(context);
+  },
+  openSecondBrowser: async ({ browser, connectToProject }, use) => {
+    await use(async () => {
+      const context = await browser.newContext();
+      await connectToProject(context);
+      return context.newPage();
+    });
+  },
   pageErrors: [
     async ({ context }, use) => {
       const errors: string[] = [];
@@ -233,16 +309,12 @@ export async function denyTraceQuery(page: Page): Promise<void> {
 }
 
 /** Changes one text field of the only trace in the database, without the rules. */
-export async function patchOnlyTrace(
-  request: APIRequestContext,
-  field: string,
-  value: string,
-): Promise<void> {
-  const list = await request.get(`${DOCUMENTS_URL}/traces`, { headers: EMULATOR_ADMIN });
+export async function patchOnlyTrace(store: ProjectStore, field: string, value: string): Promise<void> {
+  const list = await store.request.get(`${store.url}/traces`, { headers: EMULATOR_ADMIN });
   const { documents } = (await list.json()) as { documents: { name: string }[] };
   expect(documents).toHaveLength(1);
   const id = documents[0]?.name.split("/").at(-1);
-  const response = await request.patch(`${DOCUMENTS_URL}/traces/${id}?updateMask.fieldPaths=${field}`, {
+  const response = await store.request.patch(`${store.url}/traces/${id}?updateMask.fieldPaths=${field}`, {
     headers: EMULATOR_ADMIN,
     data: { fields: { [field]: { stringValue: value } } },
   });
@@ -250,30 +322,24 @@ export async function patchOnlyTrace(
 }
 
 /** Deletes a trace without the app, as a different device does. */
-export async function deleteStoredTrace(request: APIRequestContext, id: string): Promise<void> {
-  const response = await request.delete(`${DOCUMENTS_URL}/traces/${id}`, { headers: EMULATOR_ADMIN });
+export async function deleteStoredTrace(store: ProjectStore, id: string): Promise<void> {
+  const response = await store.request.delete(`${store.url}/traces/${id}`, { headers: EMULATOR_ADMIN });
   expect(response.ok()).toBe(true);
 }
 
-export async function removeAccess(request: APIRequestContext, email: string): Promise<void> {
-  const response = await request.delete(`${DOCUMENTS_URL}/access/${email}`, { headers: EMULATOR_ADMIN });
+export async function removeAccess(store: ProjectStore, email: string): Promise<void> {
+  const response = await store.request.delete(`${store.url}/access/${email}`, { headers: EMULATOR_ADMIN });
   expect(response.ok()).toBe(true);
-}
-
-/** The page of a different person, with its own login. The caller closes its context. */
-export async function openSecondBrowser(browser: Browser): Promise<Page> {
-  return (await browser.newContext()).newPage();
 }
 
 /** Writes `count` old access requests without the rules. */
-export async function seedAccessRequests(request: APIRequestContext, count: number): Promise<void> {
-  const root = new URL(DOCUMENTS_URL).pathname.replace("/v1/", "");
-  const response = await request.post(`${DOCUMENTS_URL}:commit`, {
+export async function seedAccessRequests(store: ProjectStore, count: number): Promise<void> {
+  const response = await store.request.post(`${store.url}:commit`, {
     headers: EMULATOR_ADMIN,
     data: {
       writes: Array.from({ length: count }, (_, i) => ({
         update: {
-          name: `${root}/accessRequests/person${1000 + i}@example.com`,
+          name: `${documentsRoot(store.projectId)}/accessRequests/person${1000 + i}@example.com`,
           fields: { createdAt: { timestampValue: "2025-01-01T12:00:00Z" } },
         },
       })),

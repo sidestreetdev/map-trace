@@ -2,9 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "e2e",
-  fullyParallel: false,
-  // All specs use one emulator, and each test starts with a deletion of its data.
-  workers: 1,
+  fullyParallel: true,
+  workers: 4,
   retries: process.env.CI ? 1 : 0,
   reporter: [["list"]],
   use: {

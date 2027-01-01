@@ -1,13 +1,5 @@
-import { type Browser, expect, type Page } from "@playwright/test";
-import {
-  createTrace,
-  Login,
-  logIn,
-  logInToList,
-  openSecondBrowser,
-  seedAccessRequests,
-  test,
-} from "./fixtures.ts";
+import { expect, type Page } from "@playwright/test";
+import { createTrace, Login, logIn, logInToList, seedAccessRequests, test } from "./fixtures.ts";
 
 const VISITOR = "visitor@example.com";
 
@@ -29,15 +21,18 @@ async function openAccessScreen(page: Page): Promise<void> {
 }
 
 /** The visitor asks in a second browser, and the admin opens the access screen in `page`. */
-async function askAndOpenAccessScreen(page: Page, browser: Browser): Promise<Page> {
-  const visitor = await openSecondBrowser(browser);
+async function askAndOpenAccessScreen(page: Page, openSecondBrowser: () => Promise<Page>): Promise<Page> {
+  const visitor = await openSecondBrowser();
   await askForAccess(visitor);
   await openAccessScreen(page);
   return visitor;
 }
 
-test("a person asks for access, an admin approves, and the person gets in", async ({ page, browser }) => {
-  const visitor = await openSecondBrowser(browser);
+test("a person asks for access, an admin approves, and the person gets in", async ({
+  page,
+  openSecondBrowser,
+}) => {
+  const visitor = await openSecondBrowser();
   await askForAccess(visitor);
   await expect(visitor.getByTestId("request-access")).toHaveCount(0);
   await visitor.reload();
@@ -60,8 +55,8 @@ test("a person asks for access, an admin approves, and the person gets in", asyn
   await visitor.context().close();
 });
 
-test("a declined person is not told, and can ask again", async ({ page, browser }) => {
-  const visitor = await askAndOpenAccessScreen(page, browser);
+test("a declined person is not told, and can ask again", async ({ page, openSecondBrowser }) => {
+  const visitor = await askAndOpenAccessScreen(page, openSecondBrowser);
   await requestRow(page, VISITOR).getByTestId("request-decline").click();
   await expect(page.getByTestId("no-requests")).toBeVisible();
   await expect(accountRow(page, VISITOR)).toHaveCount(0);
@@ -77,9 +72,9 @@ test("a declined person is not told, and can ask again", async ({ page, browser 
 test("a second admin who decides later sees that the request is decided", async ({
   page,
   context,
-  browser,
+  openSecondBrowser,
 }) => {
-  const visitor = await askAndOpenAccessScreen(page, browser);
+  const visitor = await askAndOpenAccessScreen(page, openSecondBrowser);
   const other = await context.newPage();
   await other.goto("/#/access");
   await requestRow(other, VISITOR).getByTestId("request-decline").click();
@@ -155,8 +150,8 @@ test("an address that is not verified cannot ask, and the screen says why", asyn
   await expect(page.getByTestId("sign-out")).toBeVisible();
 });
 
-test("the screen shows the oldest 100 requests and loads more on demand", async ({ page, request }) => {
-  await seedAccessRequests(request, 102);
+test("the screen shows the oldest 100 requests and loads more on demand", async ({ page, store }) => {
+  await seedAccessRequests(store, 102);
   await openAccessScreen(page);
   await expect(page.getByTestId("access-request")).toHaveCount(100);
   await expect(page.getByTestId("more-requests")).toContainText("oldest 100 of 102");
