@@ -1,6 +1,6 @@
-name: Temporary export measurement
+name: Temporary step measurement
 
-# Temporary: compares the ways to export images. Remove it before the merge.
+# Temporary: runs the same make targets at each commit of this branch, to find the gain of each change.
 on:
   pull_request:
 
@@ -9,41 +9,23 @@ permissions:
 
 jobs:
   measure:
-    name: ${{ matrix.variant }} ${{ matrix.run }}
+    name: ${{ matrix.target }} ${{ matrix.variant.name }} ${{ matrix.run }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        variant: [containerd, classic, uncompressed]
+        target: [e2e, test-store, test-rules]
         run: [1, 2, 3]
-    env:
-      COMPOSE_PROJECT_NAME: measure
-      VARIANT: ${{ matrix.variant }}
+        variant:
+          - { name: 0-before, ref: 210f91d29be9cb52b2aa11db9189d93ae06c7ccb3ffa86c86a79b921fe0de54a }
+          - { name: 1-one-build, ref: 6115f3e7e03078ef43f9e91f19fe4c4a9c785f9a4def441b5daad0ef59fedd99 }
+          - { name: 2-jre, ref: adcd74c6230d5423db6c22c9232ec6e322d8b9ac6608e9ddaf0ed7de77ef3c35 }
+          - { name: 3-classic-store, ref: 46e9834266ae50ab2765409bc582bc921277dfec2fe2bf91ff681bb65a6b6d9e }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          set -euo pipefail
-          start=$(date +%s%N)
-          report() { echo "RESULT $VARIANT $1 $(( ($(date +%s%N) - start) / 1000000 )) ms"; start=$(date +%s%N); }
-          compose="docker compose -f compose.dev.yaml"
-          docker info --format '{{.ServerVersion}} {{.Driver}} {{.DriverStatus}}'
-          sudo cat /etc/docker/daemon.json || true
-          start=$(date +%s%N)
-          if [ "$VARIANT" = classic ]; then
-            old=$(sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}')
-            jq '.features["containerd-snapshotter"] = false' <<<"$old" | sudo tee /etc/docker/daemon.json
-            sudo systemctl restart docker
-          fi
-          report restart
-          if [ "$VARIANT" = uncompressed ]; then
-            $compose build --with-dependencies --print e2e > /tmp/bake.json
-            docker buildx bake -f /tmp/bake.json --set '*.output=type=image,compression=uncompressed'
-          else
-            $compose build --with-dependencies e2e
-          fi
-          report build
-          mkdir -p test-results/app
-          $compose run --rm e2e true
-          report start
-          docker info --format '{{.Driver}} {{.DriverStatus}}'
+        with:
+          ref: ${{ matrix.variant.ref }}
+      - if: matrix.variant.name == '3-classic-store'
+        uses: ./.github/actions/use-classic-image-store
+      - run: make ${{ matrix.target }}
