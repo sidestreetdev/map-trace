@@ -1,80 +1,35 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import {
+  clickMap,
+  createTrace,
+  drawSquare,
+  getMapBox,
+  Login,
+  logInToList,
+  openNewTrace,
+  patchOnlyTrace,
+  save,
+  test,
+  traceRow,
+} from "./fixtures.ts";
 
-// The tests never wait for satellite tiles: they block them, click by pixel on
-// the map canvas, and read the numbers in the side panel. That keeps them
-// working offline and when tiles are slow.
-//
-// The app opens at zoom 16 near 42.03°N. MapLibre uses 512 px tiles, so one
-// pixel is 40075016.686 · cos(42.03°) / (512 · 2^16) ≈ 0.8875 m. The expected
-// ranges below come from that number, with room for Mercator scale change
-// across the shape and for geodesic vs. flat math.
-
-// Every trace a test makes starts with this, so cleanup removes only test data. Each spec file has its own prefix:
-// files run in parallel, and a shared prefix lets one file delete the traces of another while its test runs.
-const PREFIX = "[e2e-traces]";
-
-test.afterAll(async ({ request }) => {
-  const traces: { id: string; name: string }[] = await (await request.get("/api/traces")).json();
-  for (const t of traces.filter((t) => t.name.startsWith(PREFIX))) {
-    await request.delete(`/api/traces/${t.id}`);
-  }
-});
-
-let consoleErrors: string[] = [];
+// The expected ranges come from the size of a pixel (see fixtures.ts), with room for Mercator scale change across the
+// shape and for geodesic vs. flat math.
 
 test.beforeEach(async ({ page }) => {
-  consoleErrors = [];
-  page.on("pageerror", (e) => consoleErrors.push(e.message));
-  page.on("console", (m) => {
-    // Blocked tiles log fetch errors on purpose; anything else is a bug.
-    if (m.type() === "error" && !/arcgisonline|Failed to load resource/.test(m.text()))
-      consoleErrors.push(m.text());
-  });
-  await page.route(/arcgisonline\.com/, (route) => route.abort());
-  await page.goto("/");
-  await expect(page.getByTestId("new-trace")).toBeVisible();
+  await logInToList(page, Login.User);
 });
-
-test.afterEach(() => {
-  // A broken MapLibre worker, for example, draws no lines but logs an error here.
-  expect(consoleErrors).toEqual([]);
-});
-
-async function canvasOrigin(page: Page) {
-  const box = await page.locator("#map canvas").boundingBox();
-  if (!box) throw new Error("map canvas not found");
-  return box;
-}
-
-async function clickMap(page: Page, x: number, y: number) {
-  const o = await canvasOrigin(page);
-  await page.mouse.click(o.x + x, o.y + y);
-}
 
 async function dblclickMap(page: Page, x: number, y: number) {
-  const o = await canvasOrigin(page);
-  await page.mouse.dblclick(o.x + x, o.y + y);
+  const map = await getMapBox(page);
+  await page.mouse.dblclick(map.x + x, map.y + y);
 }
 
 const number = async (page: Page, testId: string) =>
   Number.parseFloat(((await page.getByTestId(testId).textContent()) ?? "").replace(/,/g, ""));
 
-async function newTrace(page: Page, name: string) {
-  await page.getByTestId("new-trace").click();
-  await page.getByTestId("trace-name").fill(name);
-}
-
-async function drawSquare(page: Page) {
-  // 200 px ≈ 177.5 m per side.
-  await clickMap(page, 300, 250);
-  await clickMap(page, 500, 250);
-  await clickMap(page, 500, 450);
-  await clickMap(page, 300, 450);
-  await page.locator('[data-testid=vertex][data-path="0"][data-index="0"]').click();
-}
-
 test("open trace of separate segments shows only a distance", async ({ page }) => {
-  await newTrace(page, `${PREFIX} Fence lines ${Date.now()}`);
+  await openNewTrace(page, "Fence lines");
 
   // Path 1: 300 px ≈ 266 m, ended with Enter.
   await clickMap(page, 200, 200);
@@ -93,12 +48,11 @@ test("open trace of separate segments shows only a distance", async ({ page }) =
   await expect(page.getByTestId("distance-metric")).toHaveText(/^4\d\d m$/);
   await expect(page.getByTestId("area-box")).toBeHidden();
 
-  await page.getByTestId("save").click();
-  await expect(page.getByTestId("save")).toHaveText("Saved");
+  await save(page);
 });
 
 test("closed trace shows distance and acres", async ({ page }) => {
-  await newTrace(page, `${PREFIX} Pasture ${Date.now()}`);
+  await openNewTrace(page, "Pasture");
   await drawSquare(page);
 
   await expect(page.getByTestId("status")).toHaveText("Closed ring · 4 segments");
@@ -112,16 +66,11 @@ test("closed trace shows distance and acres", async ({ page }) => {
   expect(acres).toBeGreaterThan(7.5);
   expect(acres).toBeLessThan(8.1);
 
-  await page.getByTestId("save").click();
-  await expect(page.getByTestId("save")).toHaveText("Saved");
+  await save(page);
 });
 
-test("a self-crossing ring is blocked before it reaches the API", async ({ page }) => {
-  const writes: string[] = [];
-  page.on("request", (r) => {
-    if (r.url().includes("/api/traces") && r.method() !== "GET") writes.push(r.method());
-  });
-  await newTrace(page, `${PREFIX} Bow tie ${Date.now()}`);
+test("a self-crossing ring is not saved", async ({ page }) => {
+  await openNewTrace(page, "Bow tie");
   await clickMap(page, 300, 250);
   await clickMap(page, 500, 450);
   await clickMap(page, 500, 250);
@@ -131,15 +80,18 @@ test("a self-crossing ring is blocked before it reaches the API", async ({ page 
   await expect(page.getByTestId("status")).toHaveText("Ring crosses itself");
   await page.getByTestId("save").click();
   await expect(page.getByTestId("error")).toContainText("Ring crosses itself");
-  expect(writes).toEqual([]);
+
+  await page.getByTestId("back").click();
+  await page.getByTestId("discard").click();
+  await page.reload();
+  await expect(page.getByTestId("trace-list")).toContainText("No traces yet");
 });
 
 test("reload, open, and edit a saved trace", async ({ page }) => {
-  const name = `${PREFIX} Field ${Date.now()}`;
-  await newTrace(page, name);
+  const name = "Field";
+  await openNewTrace(page, name);
   await drawSquare(page);
-  await page.getByTestId("save").click();
-  await expect(page.getByTestId("save")).toHaveText("Saved");
+  await save(page);
   const acresBefore = await number(page, "area");
 
   await page.goto("/");
@@ -173,8 +125,7 @@ test("reload, open, and edit a saved trace", async ({ page }) => {
   const distance = await page.getByTestId("distance").textContent();
   const area = await page.getByTestId("area").textContent();
   expect(area).not.toBe(`${acresBefore.toFixed(2)} ac`);
-  await page.getByTestId("save").click();
-  await expect(page.getByTestId("save")).toHaveText("Saved");
+  await save(page);
 
   await page.reload();
   await expect(page.getByTestId("trace-name")).toHaveValue(newName);
@@ -185,4 +136,62 @@ test("reload, open, and edit a saved trace", async ({ page }) => {
   await page.getByTestId("back").click();
   const item = page.getByTestId("trace-item").filter({ hasText: newName });
   await expect(item.getByTestId("trace-item-area")).toHaveText(area ?? "");
+  await expect(item).toContainText(distance ?? "");
+});
+
+test("a conflict between two tabs keeps the edits until the user discards them", async ({
+  page,
+  context,
+}) => {
+  await createTrace(page, "Fence");
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await expect(other.getByTestId("trace-name")).toHaveValue("Fence");
+  await other.getByTestId("trace-name").fill("Fence 2");
+  await save(other);
+  await page.reload();
+  await expect(page.getByTestId("trace-name")).toHaveValue("Fence 2");
+
+  await page.getByTestId("trace-name").fill("From the first tab");
+  await save(page);
+  await other.getByTestId("trace-name").fill("From the second tab");
+  await other.getByTestId("save").click();
+  await expect(other.getByTestId("conflict")).toContainText("changed somewhere else");
+  await other.getByTestId("conflict-keep").click();
+  await expect(other.getByTestId("conflict")).toBeHidden();
+  await expect(other.getByTestId("trace-name")).toHaveValue("From the second tab");
+
+  // The version of the open trace stays the same, so a second save finds the conflict again.
+  await other.getByTestId("save").click();
+  await expect(other.getByTestId("conflict")).toBeVisible();
+  await expect(other.getByTestId("notice")).toBeEmpty();
+  await expect(other.getByTestId("trace-name")).toHaveValue("From the second tab");
+
+  await other.getByTestId("conflict-discard").click();
+  await expect(other.getByTestId("trace-name")).toHaveValue("From the first tab");
+  await other.getByTestId("trace-name").fill("From both tabs");
+  await save(other);
+});
+
+test("the list names a damaged trace, and its owner deletes it after a confirmation", async ({
+  page,
+  request,
+}) => {
+  await createTrace(page, "Broken fence");
+  await patchOnlyTrace(request, "geometry", "not JSON");
+  await page.goto("/");
+  await page.reload();
+  const damaged = page.getByTestId("damaged-traces");
+  await expect(damaged).toContainText("Broken fence");
+  await expect(traceRow(page, "Broken fence")).toHaveCount(0);
+
+  await page.getByTestId("damaged-delete").click();
+  await page.getByTestId("damaged-cancel").click();
+  await expect(damaged).toContainText("Broken fence");
+  await page.getByTestId("damaged-delete").click();
+  await page.getByTestId("damaged-delete-yes").click();
+  await expect(damaged).toBeHidden();
+  await page.reload();
+  await expect(page.getByTestId("trace-list")).toContainText("No traces yet");
+  await expect(damaged).toBeHidden();
 });

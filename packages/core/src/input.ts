@@ -1,7 +1,6 @@
 import type { LngLat, Path } from "@map-trace/geo";
 import type { SectionInput, TraceInput } from "./types.ts";
 
-// The same limits as the request schemas in apps/api/src/app.ts.
 const MAX_NAME_LENGTH = 200;
 const MAX_PATHS = 500;
 const MIN_PATH_POINTS = 2;
@@ -26,7 +25,7 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 export function isName(value: unknown): value is string {
   if (typeof value !== "string") return false;
-  // Characters, not UTF-16 units, the same as JSON Schema.
+  // Characters, not UTF-16 units, so an emoji counts as one.
   const length = [...value].length;
   return length >= 1 && length <= MAX_NAME_LENGTH;
 }

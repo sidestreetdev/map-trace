@@ -1,4 +1,5 @@
-# Development tools. Separate from compose.yaml, which holds the saved traces of the app.
+# The app with emulators, and the development tools. The file does not have a default name of Docker Compose, so a
+# command without the project name of the Makefile, such as `docker compose down -v`, does nothing.
 # The Makefile sets the project name with DEV_PROJECT, for example to run two worktrees at the same time.
 name: map-trace-dev
 
@@ -106,7 +107,7 @@ services:
       - ./vitest.config.ts:/app/vitest.config.ts:ro
       - ./tsconfig.base.json:/app/tsconfig.base.json:ro
 
-  # The emulators of test-store and e2e-login. They keep no data.
+  # The emulators of test-store and e2e. They keep no data.
   test-emulator:
     <<: *firebase
     profiles: [test]
@@ -136,7 +137,7 @@ services:
       test-emulator:
         condition: service_healthy
 
-  # The app with login, built as for production but with the emulators. It shares the network of test-emulator, which has
+  # The app, built as for production but with the emulators. It shares the network of test-emulator, which has
   # no internet, so a test cannot depend on a real service.
   test-web:
     <<: *tools
@@ -161,7 +162,7 @@ services:
       timeout: 3s
       retries: 30
 
-  e2e-login:
+  e2e:
     image: ${COMPOSE_PROJECT_NAME}-e2e
     build:
       context: .
@@ -169,7 +170,7 @@ services:
       target: e2e
     init: true
     profiles: [test]
-    command: npm run e2e:login
+    command: npm run e2e
     network_mode: service:test-emulator
     # Chromium can crash with the default of 64 MB.
     shm_size: 1gb
@@ -180,7 +181,7 @@ services:
       HOME: /tmp
     volumes:
       # Playwright deletes the old files in this folder, so each target has its own.
-      - ./test-results/login:/app/test-results
+      - ./test-results/app:/app/test-results
     depends_on:
       test-web:
         condition: service_healthy

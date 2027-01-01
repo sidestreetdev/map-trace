@@ -116,19 +116,17 @@ interface EditState {
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const panel = $<HTMLElement>("#panel-content");
 
-// With login, nothing below runs before the user logs in with an account that has access.
+// Nothing below runs before the user logs in with an account that has access.
 const { api, account, accessAdmin, storageKey } = await openSession();
-if (account) {
-  const signOut = () => account.signOut().catch((err) => toast(failureMessage("Could not sign out", err)));
-  showAccountBar({ email: account.email, onSignOut: () => leaveEditor(signOut) });
-}
+const signOut = () => account.signOut().catch((err) => toast(failureMessage("Could not sign out", err)));
+showAccountBar({ email: account.email, onSignOut: () => leaveEditor(signOut) });
 const accessView =
   accessAdmin &&
   createAccessView({ admin: accessAdmin, onOpen: () => go(ACCESS_HASH), onClose: () => go("#/") });
 
 const backupPanel = createBackupPanel({
   api,
-  email: account?.email,
+  email: account.email,
   onImported: () => {
     // The user can open a different screen during the import. The list loads again when they return to it.
     if (backupPanel.isConnected) showList();
@@ -327,7 +325,7 @@ if (!("geolocation" in navigator)) {
 const SELECTION_KEY = storageKey("selection");
 const selected = new Set<string>(loadIds(SELECTION_KEY));
 let summaries: TraceSummary[] = [];
-// The list has no points, so the paths of selected traces come from GET /api/traces/:id. The colors do not come from
+// The list has no points, so the paths of selected traces come from `api.get`. The colors do not come from
 // here but from the list, so a new color shows at once.
 const pathCache = new Map<string, Pick<Trace, "updatedAt" | "paths" | "dividers" | "sections">>();
 
@@ -515,7 +513,6 @@ function listError(message: string) {
 
 /** True only if the server says so. If it does not answer, the access is not known. */
 async function isAccessLost(): Promise<boolean> {
-  if (!account) return false;
   try {
     return !(await account.hasAccess());
   } catch {

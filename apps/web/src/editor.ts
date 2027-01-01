@@ -283,7 +283,7 @@ export function findSnap(
 
 /**
  * Makes the snap spot a point of the line that it is on, so the divider end and that line share one exact
- * coordinate. The API and PostGIS need that shared coordinate to join the lines.
+ * coordinate. `computeFaces` needs that shared coordinate to join the lines.
  */
 export function attachAt(d: Draft, snap: Snap): Draft {
   if (snap.segment === null) return d;

@@ -1,6 +1,6 @@
 # Rules for rings and sections
 
-The rules that the editor and the API share. Back to the [README](../README.md).
+The rules that the editor, each save, and each import use. Back to the [README](../README.md).
 
 ## The closed-ring rule
 
@@ -13,7 +13,7 @@ These four rules decide if a trace is closed. All four must be true.
 4. No two edges of the ring cross or touch, except where neighbor edges share a corner.
 
 If rules 1 to 3 are true and rule 4 is false, the ring crosses itself. The UI blocks the save and shows "Ring crosses
-itself". The API also rejects such a trace with HTTP 422.
+itself". An import also rejects such a trace.
 
 All other traces are open. An open trace stores only its total distance.
 
@@ -24,7 +24,7 @@ open path.
 
 ## Section rules
 
-The editor and the API use these rules. The API rejects dividers that break a rule with HTTP 422.
+The editor uses these rules. A save and an import reject dividers that break a rule.
 
 1. Dividers need a trace that is one closed ring.
 2. A divider has at least 2 points. Two points in a row are not at the same place. The two ends are different points.

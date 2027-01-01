@@ -1,6 +1,7 @@
 import type { Backup, BackupSection, BackupTrace } from "./backup.ts";
 
-// PostGIS and the browser calculate the sections in different ways, so the last digits can differ.
+// Files of the first version of the app have numbers from PostGIS. The browser calculates them in a different way, so
+// the last digits can differ.
 const RELATIVE_TOLERANCE = 1e-6;
 
 const isEqual = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);

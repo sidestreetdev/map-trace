@@ -8,19 +8,18 @@ Why map-trace is built the way it is. Back to the [README](../README.md).
   the imagery, need no API key, and show the attribution that Esri requires. The places tiles hold names only to zoom
   15, so MapLibre stretches them above that. At the default zoom 16 few place names are in view, so the road tiles
   (road names hold to about zoom 19) join the overlay under the same toggle.
-- Web: Vite and plain TypeScript, served by nginx. The UI is one map and one panel, so a UI framework adds weight
-  with no benefit. nginx also sends `/api` to the API, so the browser sees one origin.
+- Web: Vite and plain TypeScript. The UI is one map and one panel, so a UI framework adds weight with no benefit. The
+  build is static files, so GitHub Pages can serve it.
 - Look: the Side Street kit gives the colors, the fonts, and the signpost. The panel follows the light or dark mode of
   your system. The colors of the traces and the map handles stay the same in both modes. `apps/web/src/side-street.css`
   is a copy from the kit, so do not edit it here.
 - Math: GeographicLib (`geographiclib-geodesic`) in `packages/geo`. It gives geodesic distance and area on the WGS84
-  ellipsoid. The browser and the API run the same code.
-- API: Node.js, Fastify, and `pg`. It is a small JSON API with request schema validation.
-- Database: PostgreSQL 17 with PostGIS. Each trace is a `MultiLineString` in SRID 4326. Tests use PostGIS to
-  cross-check the stored numbers.
+  ellipsoid.
+- Login and data: Google login and Firestore, a hosted document database. The browser talks to both directly, so the app
+  needs no server of its own. The security rules protect the data.
 
-The API calculates distance, ring state, and acres again on every save. It does not trust numbers from the browser. The
-browser calculates them too, but only to show live values while you draw.
+Each save and each import calculates distance, ring state, and acres again from the points. The code is in
+`packages/core`. The editor calculates them too, to show live values while you draw.
 
 The self-crossing test (rule 4) uses flat math on longitude and latitude. At field scale, a geodesic and a flat line
 differ by much less than one click. The app does not support traces that cross the 180° meridian.
@@ -28,15 +27,11 @@ differ by much less than one click. The app does not support traces that cross t
 Sections come from the faces of the drawing of the ring and the dividers (a planar subdivision). This model has no
 gaps and no overlaps, and a shared fence is stored once. Separate field polygons need exact snapping, and the app
 then must find overlaps and gaps. The browser computes the faces with a walk around the planar graph in
-`packages/geo`, to show live areas. The API does not use the faces from the browser. It computes them with PostGIS
-`ST_Node` and `ST_Polygonize` and measures them with GeographicLib, the same as the other numbers.
+`packages/geo`, both for the live areas and for each save.
 
-`packages/core` does the work of the API in plain TypeScript, for a later move to browser code with Firestore. It
-calculates sections with `computeFaces` and selection totals with JSTS (a JavaScript geometry library). Its tests compare
-the results with fixed PostGIS values. The API uses only the color logic of this package today. The web app uses only
-its types.
-
-The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/postgis` image has no arm64 build.
+The totals of a selection need the union of shapes, so an overlap counts once. `packages/core` calculates them with JSTS
+(a JavaScript geometry library). Its tests compare the results with fixed values from PostGIS, because PostGIS is a
+different implementation.
 
 ## Section colors
 
@@ -44,13 +39,12 @@ A section has its own color or none. Without one, the app uses the color of the 
 and a change of the trace color needs no write for each section.
 
 A save in the editor does not send the section colors. The store finds the color of each section by its id. Thus an
-editor that was open during a color change cannot replace the new color. In PostGIS the column is `NULL` if a section has
-no color. In Firestore the field is missing, so documents from before this feature stay valid.
+editor that was open during a color change cannot replace the new color. If a section has no color, the field is missing
+in Firestore, so documents from before this feature stay valid.
 
 A change of a section color sets "Last modified", but a change of the trace color does not. The Firestore rules accept a
-change of the sections only with a new `updatedAt`, and the API does the same. The list applies a new "Last modified"
-order the next time that it draws all rows. If it did this at once, it would close a color picker that the user opened
-during the save.
+change of the sections only with a new `updatedAt`. The list applies a new "Last modified" order the next time that it
+draws all rows. If it did this at once, it would close a color picker that the user opened during the save.
 
 Two sections with different colors can share a fence. Each section with its own color draws a line on its own inner side
 of the fence, so the fence shows both colors side by side. The map moves the line by a few pixels on the screen, and the
@@ -63,17 +57,15 @@ The publish workflow calls the CI workflow and waits for it. The checks and the 
 commit, and a failed check stops the publish. Only one run is active at a time. If a newer push arrives, it replaces a
 run that still waits. The replaced commit then has no CI result of its own.
 
-GitHub Pages has no server rules. The differences from nginx are small:
+GitHub Pages has no server rules. This has two effects:
 
 - The browser keeps each file for 10 minutes. After that, it asks Pages for a newer file. A new version can thus take
   10 minutes to show. In that time, an old page can ask for a script that no longer exists. A later reload corrects
   this.
 - An unknown path gives a 404 page, not the app. The app uses only the path `/` with a `#` route, so its links work.
-- Pages has no `/api` proxy. The published site does not need one, because it uses [Google login and Firestore](#login).
 
 ## Access model
 
-This model is for the version with login, which keeps traces in Firestore. `make up` starts the version without login.
 The browser talks to Firestore directly, so the security rules in `packages/firestore/firestore.rules` are the only
 protection of the data.
 
@@ -132,16 +124,16 @@ These reads count for the daily limit:
 
 ## Login
 
-A build has one of three login modes. `apps/web/vite.config.ts` reads the mode from the build variables:
+A build has one of two login modes. `apps/web/vite.config.ts` reads the mode from the build variables:
 
-| Variables                                                                                                    | Mode                                       |
-| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| None                                                                                                         | No login, HTTP API                         |
-| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` | Google login, Firestore                    |
-| The emulator variables of `make dev`                                                                         | Google login, Firestore, and fake accounts |
+| Variables                                                                                                    | Mode                           |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` | Google login                   |
+| The emulator variables of `make dev`                                                                         | Google login and fake accounts |
 
-If only a part of a set has values, or if both sets have values, the build fails. Without this check, a mistake can
-publish a site without login or with the fake accounts. The app loads the Firebase code only in a mode with login.
+If no set is complete, or if both sets have values, the build fails. Without this check, a mistake can publish a site
+that does not work or that has the fake accounts. `make site` accepts only the first set. The app loads the Firebase
+code after the page, so the page can show a message if this code does not load.
 
 - The login uses a popup, because Safari blocks the storage that a redirect needs.
 - After the login, the app reads the access documents of the account. An account without access gets its own screen. A
@@ -150,17 +142,17 @@ publish a site without login or with the fake accounts. The app loads the Fireba
   Otherwise it shows an error, because an automatic reload can repeat without an end and use up the daily limit.
 - After a sign-out or an account change, each open tab reloads. Only a reload makes sure that no data of the earlier
   account stays in memory. A network error or a failed refresh of the login token causes no reload.
-- With login, the `localStorage` keys of the selection, the open groups, and the open sections end with the user id. The
-  list removes unknown ids from these keys, so with a common key, one account changes the view of the other. The keys
-  hold only ids and stay after a sign-out.
+- The `localStorage` keys of the selection, the open groups, and the open sections end with the user id. The list
+  removes unknown ids from these keys, so with a common key, one account changes the view of the other. The keys hold
+  only ids and stay after a sign-out.
 
 If a save reaches the server but its answer is lost, the next save finds a conflict with the first one. The edits stay
 on the screen.
 
 ## Firestore store
 
-The store in `apps/web/src/firestore-api.ts` is for the version with login. It uses Firestore Lite, the small Firestore
-library with no cache and no live updates. If there is no network, a call fails, and the user sees the reason.
+The store in `apps/web/src/firestore-api.ts` uses Firestore Lite, the small Firestore library with no cache and no live
+updates. If there is no network, a call fails, and the user sees the reason.
 
 The free plan has a daily limit for reads, so the store keeps the loaded traces in memory:
 
@@ -181,7 +173,7 @@ tabs change the order, the last one wins.
 ## Backup file
 
 The free plan of Firestore has no managed backups, so the app exports all traces to one JSON file. The code is in
-`packages/core/src/backup.ts`, and both versions of the app use it.
+`packages/core/src/backup.ts`.
 
 - The file has a format name and a format version. An app that does not know the version rejects the file.
 - Version 2 added the section colors. An app that does not know them would lose them, so the version changed. The app
@@ -189,15 +181,14 @@ The free plan of Firestore has no managed backups, so the app exports all traces
 - The traces are in the custom order, so the file needs no positions.
 - The lengths and areas are only for `make compare-backups`. Other code must calculate them again from the points.
 - The file has no owner and no addresses.
-- With Firestore, an export reads all data again, because the list in memory can be 5 minutes old. It costs one read for
-  each trace and group.
+- An export reads all data again, because the list in memory can be 5 minutes old. It costs one read for each trace and
+  group.
 - An export has all traces that the account can see. If sharing exists later, this includes the traces of other people.
   A person who imports such a file becomes the owner of a copy.
 
 ### Import
 
-The code is in `packages/core/src/backup-import.ts` and `apps/web/src/firestore-import.ts`. The version without login
-has no import, because its API has no route that sets dates.
+The code is in `packages/core/src/backup-import.ts` and `apps/web/src/firestore-import.ts`.
 
 - The file is not trusted. The app checks the full file before the first write, and ignores fields that it does not
   know. It calculates the lengths and areas from the points.
@@ -210,9 +201,9 @@ has no import, because its API has no route that sets dates.
 - If a different tab changes the order during the import, no trace is lost, but the new traces can have a different
   place in the order.
 - A file has at most 5000 traces, 5000 groups, and 20 MB. A trace has at most 900,000 characters of points, the same
-  limit as in the rules. The API accepts requests of up to 1 MiB, so it can hold a slightly larger trace. An
-  import rejects such a trace.
-- A name has at most 200 characters, and an emoji counts as two. The API counts it as one, so the app rejects a longer
-  name before the first write.
+  limit as in the rules. An older version of the app, which kept the traces in PostGIS, can hold a slightly larger
+  trace. An import rejects such a trace.
+- A name has at most 200 characters, and an emoji counts as two. The old version counts it as one, so the app rejects a
+  longer name before the first write.
 - An import costs one write for each trace, one for each group, and one or two for the order. The free plan of Firestore
   has 20,000 writes each day.
