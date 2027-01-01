@@ -1,4 +1,11 @@
-import { type APIRequestContext, test as base, expect, type Locator, type Page } from "@playwright/test";
+import {
+  type APIRequestContext,
+  type Browser,
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
 import { documentsUrl, EMULATOR_ADMIN, seedLocalAccess } from "../../apps/web/dev/local-access.ts";
 
 export const FIRESTORE_URL = "http://127.0.0.1:8185";
@@ -9,6 +16,7 @@ export enum Login {
   Admin = "local-admin",
   User = "local-user",
   Visitor = "local-visitor",
+  Unverified = "local-unverified",
 }
 
 /** Each test starts with only the access list in the database, and fails if the app logs an unexpected error. */
@@ -106,5 +114,27 @@ export async function patchOnlyTrace(
 
 export async function removeAccess(request: APIRequestContext, email: string): Promise<void> {
   const response = await request.delete(`${DOCUMENTS_URL}/access/${email}`, { headers: EMULATOR_ADMIN });
+  expect(response.ok()).toBe(true);
+}
+
+/** The page of a different person, with its own login. The caller closes its context. */
+export async function openSecondBrowser(browser: Browser): Promise<Page> {
+  return (await browser.newContext()).newPage();
+}
+
+/** Writes `count` old access requests without the rules. */
+export async function seedAccessRequests(request: APIRequestContext, count: number): Promise<void> {
+  const root = new URL(DOCUMENTS_URL).pathname.replace("/v1/", "");
+  const response = await request.post(`${DOCUMENTS_URL}:commit`, {
+    headers: EMULATOR_ADMIN,
+    data: {
+      writes: Array.from({ length: count }, (_, i) => ({
+        update: {
+          name: `${root}/accessRequests/person${1000 + i}@example.com`,
+          fields: { createdAt: { timestampValue: "2025-01-01T12:00:00Z" } },
+        },
+      })),
+    },
+  });
   expect(response.ok()).toBe(true);
 }

@@ -51,11 +51,15 @@ document database. They use the project id `demo-map-trace`, which can never rea
 
 The login screen has a button for each fake account. These buttons need no internet and no Google account.
 
-| Button                       | Address               | Access  |
-| ---------------------------- | --------------------- | ------- |
-| Local: Admin                 | `admin@example.com`   | `admin` |
-| Local: User                  | `user@example.com`    | `user`  |
-| Local: Person without access | `visitor@example.com` | None    |
+| Button                                   | Address                  | Access  |
+| ---------------------------------------- | ------------------------ | ------- |
+| Local: Admin                             | `admin@example.com`      | `admin` |
+| Local: User                              | `user@example.com`       | `user`  |
+| Local: Person without access             | `visitor@example.com`    | None    |
+| Local: Person with an unverified address | `unverified@example.com` | None    |
+
+To try an access request, log in as the person without access and click "Request access". Then open a private window, log
+in as the admin, and click "Access".
 
 "Log in with Google" opens the login page of the emulator, where you can add other fake accounts. It needs the internet,
 because Firebase loads a part of the popup code from Google.

@@ -8,7 +8,7 @@ This section is only for the version with login.
 
 1. Click "Log in with Google" and select your account. If the browser blocks the login window, allow pop-ups for the
    site.
-2. If the app says that your account does not have access, ask an admin to add your address. Then reload the page.
+2. If the app says that your account does not have access, [request access](#request-access).
 
 To sign out, click "Sign out" above the list. This also signs you out in all other tabs of the browser. Those tabs lose
 their unsaved changes. In the tab where you click, the app asks before it discards unsaved changes.
@@ -17,6 +17,39 @@ If you open a trace, and it is saved in a different tab or by a different person
 stay on the screen until you discard them.
 
 If the stored data of a trace is damaged, a box above the list shows its name. The owner can delete it there.
+
+## Request access
+
+This section is only for the version with login.
+
+1. Log in, and click "Request access". The screen then says that your request is waiting for an admin.
+2. Come back later, and click "Check again" or reload the page. If an admin approved your request, the app opens.
+
+The app sends no email, because that needs a server. If the request is urgent, tell an admin yourself. The app does not
+tell you if an admin declines your request. The "Request access" button then shows again, and you can ask again.
+
+If Google did not verify the address of your account, you cannot request access. The app uses only verified addresses,
+because a person can type the address of someone else into a new account.
+
+## Decide who has access
+
+Only an admin sees this screen. Click "Access" next to your address above the list. The number in the link is the number
+of open requests. The app reads it one time after the list shows, so reload the page to see new requests. The app sends
+no email about a new request.
+
+- To give a person access, click "Approve". The person gets the role `user`.
+- To delete a request without access, click "Decline".
+- To add a person who did not ask, type the address and click "Add". The app stores it in lowercase.
+- To change a role, click "Make admin" or "Make user". An admin controls the access list, but does not see the traces of
+  other people.
+- To take the access away, click "Remove".
+
+If you remove an account, the person cannot open their own traces. The traces stay in the database. If you add the same
+address again, the person can open them again.
+
+You cannot change your own entry, so one admin always remains. If a different admin already decided a request, the app
+says so and loads the lists again. The screen shows the oldest 100 requests first. To see the next ones, click "Load
+more requests".
 
 ## Draw and edit a trace
 
