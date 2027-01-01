@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { InvalidBackupError } from "./backup.ts";
+import { type BackupSection, type BackupTrace, InvalidBackupError } from "./backup.ts";
 import { changedText, dividedTrace, EXPORTED_AT, exportText, GROUP, trace } from "./backup-fixtures.ts";
 import { readTraceImport } from "./backup-import.ts";
 import { FIELD, W } from "./fixtures.ts";
@@ -123,5 +125,50 @@ describe("readTraceImport", () => {
     expect(findProblems(exportText([large, trace(2)]))).toEqual([
       'Trace "Trace 1": It has too many points for one trace.',
     ]);
+  });
+});
+
+// The first version of the app kept the traces in PostGIS and had no login. It is gone, but users still have its
+// files. It exported this one from made-up traces. Some are from before the colors, groups, and sections, and some
+// have sections that PostGIS calculated.
+describe("a file of the first version of the app", () => {
+  const OLD_APP_FILE = readFileSync(path.join(import.meta.dirname, "old-app-backup.json"), "utf8");
+  const NOW_AFTER_EXPORT = Date.parse("2027-01-02T00:00:00Z");
+  const readOldFile = (text: string) => readTraceImport(text, { now: NOW_AFTER_EXPORT }).traces;
+  const inFile = JSON.parse(OLD_APP_FILE).traces as BackupTrace[];
+
+  it("keeps the dates, points, and sections of each trace", () => {
+    const imported = readOldFile(OLD_APP_FILE).map(({ content, ...trace }) => ({
+      ...trace,
+      name: content.name,
+      color: content.color,
+      paths: content.paths,
+      dividers: content.dividers,
+      sections: content.sections.map(({ name, color, anchor }) => ({ name, color, anchor })),
+    }));
+    expect(imported).toEqual(
+      inFile.map(({ distanceM: _, areaAcres: __, sections, ...trace }) => ({
+        ...trace,
+        sections: sections.map(({ name, color, anchor }) => ({ name, color, anchor })),
+      })),
+    );
+  });
+
+  it("gives the lengths and areas that the old app calculated", () => {
+    const isDivided = (name: string) => name === "Divided";
+    const saved = inFile.find((t) => isDivided(t.name));
+    const content = readOldFile(OLD_APP_FILE).find((t) => isDivided(t.content.name))?.content;
+    expect(content?.distanceM).toBeCloseTo(saved?.distanceM as number, 6);
+    expect(content?.areaAcres).toBeCloseTo(saved?.areaAcres as number, 6);
+  });
+
+  it("is readable in format version 1, which has no section colors", () => {
+    const file = JSON.parse(OLD_APP_FILE);
+    file.formatVersion = 1;
+    for (const { sections } of file.traces as { sections: Partial<BackupSection>[] }[]) {
+      for (const section of sections) delete section.color;
+    }
+    const colors = readOldFile(JSON.stringify(file)).flatMap((t) => t.content.sections.map((s) => s.color));
+    expect(colors).toEqual([null, null, null, null]);
   });
 });

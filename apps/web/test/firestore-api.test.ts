@@ -94,7 +94,7 @@ describe("create and get", () => {
     expect(await listByPosition(tab)).toEqual([third.id, first.id, second.id]);
   });
 
-  it("rejects a ring that crosses itself with the message of the HTTP version", async () => {
+  it("rejects a ring that crosses itself with the message for the user", async () => {
     const bowTie = [
       [
         [-93.1, 44.9],
@@ -161,6 +161,14 @@ describe("update", () => {
     await expect(openTab("owner").update({ id: MISSING_ID, version: 1 }, traceInput("x"))).rejects.toThrow(
       "Trace not found",
     );
+  });
+
+  it("keeps the stored trace if a divider breaks a rule", async () => {
+    const tab = openTab("owner");
+    const created = await tab.create(traceInput("Farm", DIVIDED));
+    const broken = traceInput("Farm 2", { paths: [FIELD], dividers: [[S, CENTER]] });
+    await expect(tab.update(created, broken)).rejects.toThrow("A divider end must touch the boundary");
+    expect(await openTab("owner").get(created.id)).toEqual(created);
   });
 
   it("uses the server time for updatedAt if the clock of the computer is wrong", async () => {
