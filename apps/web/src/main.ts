@@ -122,7 +122,8 @@ const backupPanel = createBackupPanel({
   api,
   email: account?.email,
   onImported: () => {
-    if (!edit) route();
+    // The user can open a different screen during the import. The list loads again when they return to it.
+    if (backupPanel.isConnected) showList();
   },
 });
 

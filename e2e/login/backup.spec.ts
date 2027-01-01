@@ -135,3 +135,29 @@ test("an import that loses the network can continue later", async ({ page }) => 
   await expect(page.getByTestId("backup-status")).toContainText("Added 2 traces and 1 group.");
   await expect(page.getByTestId("trace-item")).toHaveCount(2);
 });
+
+test("an import that ends on the access screen keeps the typed address", async ({ page }) => {
+  await logInToList(page, Login.Admin);
+  await chooseFile(page, BACKUP);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/documents:commit/, async (route) => {
+    await released;
+    await route.continue();
+  });
+  // The access screen removes the panel from the page, but the handle can still read the result of the import.
+  const status = await page.getByTestId("backup-status").elementHandle();
+  await page.getByTestId("backup-import-yes").click();
+  await page.getByTestId("access-link").click();
+  await expect(page.getByTestId("access-account")).toHaveCount(2);
+  await page.getByTestId("access-address").fill("new@example.com");
+  release();
+  await expect.poll(() => status?.textContent()).toContain("Added 2 traces and 1 group.");
+  await expect(page.getByTestId("access-address")).toHaveValue("new@example.com");
+
+  await page.getByTestId("access-back").click();
+  await expect(page.getByTestId("backup-status")).toContainText("Added 2 traces and 1 group.");
+  await expect(page.getByTestId("trace-item")).toHaveCount(2);
+});
