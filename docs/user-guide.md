@@ -222,6 +222,10 @@ The panel shows each section live with its area and its perimeter, and the map s
 section. For a divided trace, the panel shows "Total fence" (the ring plus every divider, each counted once) and
 "Total area".
 
+Labels on the map do not overlap each other. If two labels do not both have room, one moves a short distance inside its
+own section. If that is not enough, the label shows only the name, without the area. If there is still no room, the label
+hides until you zoom in. The panel always shows all names and areas.
+
 A label can cover the place where you want to click. To hide all section labels on the map, click the tag button below
 the "Aa" button. Click it again to show them. You can do this at any time, also while you draw a divider. The button
 changes only the map: the names and areas stay in the panel. The labels show by default. The browser keeps your choice
