@@ -3,7 +3,7 @@
 FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS node
 
 # The Firestore emulator needs Java 25 or later.
-FROM eclipse-temurin:25-jdk@sha256:a3004be8af9de358fb952d3535a3c3475d16d32430b9dff29f91a6fb8f9c8677
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 COPY --from=node /usr/local/ /usr/local/
 RUN useradd --create-home dev && mkdir /app /data && chown dev:dev /app /data
 USER dev
