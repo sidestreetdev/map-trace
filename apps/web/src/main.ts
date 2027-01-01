@@ -11,7 +11,15 @@ import {
   traceDistanceM,
 } from "@map-trace/geo";
 import { ACCESS_HASH, createAccessView } from "./access-screen.ts";
-import type { DamagedTrace, SavedTrace, Section, Trace, TraceGroup, TraceSummary } from "./api.ts";
+import type {
+  DamagedTrace,
+  SavedTrace,
+  Section,
+  SectionSummary,
+  Trace,
+  TraceGroup,
+  TraceSummary,
+} from "./api.ts";
 import { createBackupPanel } from "./backup-panel.ts";
 import {
   acceptsNewPoints,
@@ -319,7 +327,8 @@ if (!("geolocation" in navigator)) {
 const SELECTION_KEY = storageKey("selection");
 const selected = new Set<string>(loadIds(SELECTION_KEY));
 let summaries: TraceSummary[] = [];
-// The list has no points, so the paths of selected traces come from GET /api/traces/:id.
+// The list has no points, so the paths of selected traces come from GET /api/traces/:id. The colors do not come from
+// here but from the list, so a new color shows at once.
 const pathCache = new Map<string, Pick<Trace, "updatedAt" | "paths" | "dividers" | "sections">>();
 
 function loadIds(key: string): string[] {
@@ -371,14 +380,24 @@ interface ShownItems {
   labels: MapLabel[];
 }
 
+/** A color that the user tries in the picker of a trace or a section, before the save. */
+interface ColorPreview {
+  id: string;
+  color: string;
+}
+
 // Section names show when the trace or the section is selected.
-function shownItems(colorOf: (t: TraceSummary) => string = (t) => t.color): ShownItems {
+function shownItems(preview?: ColorPreview): ShownItems {
+  const colorOf = <C>(item: { id: string; color: C }) =>
+    item.id === preview?.id ? preview.color : item.color;
   const items: ShownItems = { traces: [], sections: [], labels: [] };
   for (const t of summaries) {
     const full = pathCache.get(t.id);
     // The editor draws the trace it has open.
     if (!isShown(t) || !full || t.id === edit?.saved?.id) continue;
     const color = colorOf(t);
+    const ownColors = new Map(t.sections.map((s) => [s.id, colorOf(s)]));
+    const sections = full.sections.map((s) => ({ ...s, ownColor: ownColors.get(s.id) ?? null }));
     const traceSelected = selected.has(t.id);
     if (traceSelected) {
       items.traces.push({
@@ -387,11 +406,13 @@ function shownItems(colorOf: (t: TraceSummary) => string = (t) => t.color): Show
         isClosed: t.isClosed,
         paths: full.paths,
         dividers: full.dividers,
+        sections,
       });
     }
-    for (const s of full.sections) {
+    for (const s of sections) {
       const sectionSelected = selected.has(s.id);
-      if (sectionSelected) items.sections.push({ id: s.id, color, ring: s.ring });
+      if (sectionSelected)
+        items.sections.push({ id: s.id, traceColor: color, ownColor: s.ownColor, ring: s.ring });
       if (traceSelected || sectionSelected) items.labels.push({ text: s.name, at: s.anchor });
     }
   }
@@ -504,7 +525,7 @@ async function isAccessLost(): Promise<boolean> {
 
 function closeEditor() {
   edit = null;
-  traceMap.drawShapes([], [], "none");
+  traceMap.drawShapes([], [], "none", []);
   traceMap.drawHandles([], [], null, false);
   traceMap.setLabels(LabelSet.Edit, []);
   drawSelection();
@@ -688,9 +709,13 @@ function rowTrace(target: EventTarget | null) {
 
 // The color picker fires input while the user drags in it, and change once it closes.
 function onListInput(e: Event) {
-  const row = rowTrace(e.target);
-  if (row?.input.type !== "color") return;
-  drawSelection(shownItems((t) => (t.id === row.trace.id ? row.input.value : t.color)));
+  const input = e.target as HTMLInputElement;
+  if (input.type !== "color") return;
+  const section = rowSection(input)?.section;
+  const trace = rowTrace(input)?.trace;
+  if (trace) showTraceColor(trace, input.value);
+  const item = section ?? trace;
+  if (item) drawSelection(shownItems({ id: item.id, color: input.value }));
 }
 
 async function onListChange(e: Event) {
@@ -704,6 +729,8 @@ async function onListChange(e: Event) {
       return onTraceMenu(el as HTMLSelectElement);
     case "section-select":
       return onSectionCheck(el as HTMLInputElement);
+    case "section-color":
+      return saveSectionColor(el, el.value);
   }
   const row = rowTrace(e.target);
   if (!row) return;
@@ -723,6 +750,7 @@ async function onListChange(e: Event) {
     input.value = trace.color;
     listError(failureMessage("Could not save the color", err));
   }
+  showTraceColor(trace, trace.color);
   drawSelection();
 }
 
@@ -788,13 +816,65 @@ async function deleteDamagedTrace(id: string) {
 const SECTIONS_OPEN_KEY = storageKey("sections-open");
 const openSections = new Set<string>(loadIds(SECTIONS_OPEN_KEY));
 
+interface SectionRow {
+  trace: TraceSummary;
+  section: SectionSummary;
+  row: HTMLElement;
+}
+
+function rowSection(el: Element): SectionRow | null {
+  const row = el.closest<HTMLElement>("li[data-section-id]");
+  const traceId = row?.closest<HTMLElement>("li[data-id]")?.dataset.id;
+  const trace = summaries.find((t) => t.id === traceId);
+  const section = trace?.sections.find((s) => s.id === row?.dataset.sectionId);
+  return row && trace && section ? { trace, section, row } : null;
+}
+
+const sectionPicker = (row: HTMLElement) =>
+  row.querySelector<HTMLInputElement>("[data-testid=section-color]") as HTMLInputElement;
+const sectionColorReset = (row: HTMLElement) =>
+  row.querySelector<HTMLButtonElement>("[data-testid=section-color-reset]") as HTMLButtonElement;
+
+/** Shows the color of a trace in the rows of its sections that have no own color. */
+function showTraceColor(trace: TraceSummary, color: string) {
+  for (const row of panel.querySelectorAll<HTMLElement>(`li[data-id="${trace.id}"] li[data-section-id]`)) {
+    if (rowSection(row)?.section.color === null) sectionPicker(row).value = color;
+  }
+}
+
+/** With null, the section uses the color of its trace again. */
+async function saveSectionColor(el: Element, color: string | null) {
+  const item = rowSection(el);
+  if (!item) return;
+  const { trace, section, row } = item;
+  listError("");
+  try {
+    const saved = await api.setSectionColor(trace.id, section.id, color);
+    section.color = saved.sections.find((s) => s.id === section.id)?.color ?? null;
+    // The list is not sorted again here, because a new render closes a picker that the user opened in the meantime.
+    trace.updatedAt = saved.updatedAt;
+  } catch (err) {
+    listError(failureMessage("Could not save the color", err));
+  }
+  const reset = sectionColorReset(row);
+  // A hidden button loses the focus.
+  if (document.activeElement === reset) sectionPicker(row).focus();
+  reset.hidden = section.color === null;
+  sectionPicker(row).value = section.color ?? trace.color;
+  drawSelection();
+}
+
 function sectionRows(t: TraceSummary) {
   if (t.sections.length === 0) return "";
   const open = openSections.has(t.id);
   const rows = t.sections.map(
     (s) => `<li class="section" data-section-id="${s.id}" data-testid="section-row">
       <input type="checkbox" data-testid="section-select" aria-label="Show ${esc(s.name)} on the map" />
+      <input type="color" data-testid="section-color" aria-label="Color of ${esc(s.name)}"
+        value="${s.color ?? t.color}" />
       <span class="name" data-testid="section-row-name">${esc(s.name)}</span>
+      <button class="reset" data-testid="section-color-reset" title="Use the trace color"
+        aria-label="Use the trace color for ${esc(s.name)}" ${s.color === null ? "hidden" : ""}>↺</button>
       <span class="meta"><span data-testid="section-row-area">${formatAcres(s.areaAcres)}</span>
         · ${formatDistance(s.perimeterM).primary}</span></li>`,
   );
@@ -1029,6 +1109,7 @@ function onTraceMenu(menu: HTMLSelectElement) {
 function onListClick(e: MouseEvent) {
   const button = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
   if (button?.dataset.testid === "sections-toggle") return toggleSections(button);
+  if (button?.dataset.testid === "section-color-reset") return saveSectionColor(button, null);
   const id = button && groupIdOf(button);
   if (!button || !id) return;
   if (button.dataset.testid === "group-toggle") {
@@ -1211,7 +1292,7 @@ function saveCustomOrder(move: { ids: string[]; trace: TraceSummary; groupId: st
 // ---------- Edit view ----------
 
 function toSectionDrafts(sections: Section[]): SectionDraft[] {
-  return sections.map((s) => ({ key: s.id, id: s.id, name: s.name, anchor: s.anchor }));
+  return sections.map((s) => ({ key: s.id, id: s.id, name: s.name, color: s.color, anchor: s.anchor }));
 }
 
 const NEW_TRACE = {
@@ -1515,7 +1596,12 @@ function render() {
   updateSections(edit, dividerProblem);
   const fill: FillState =
     m.kind === "closed" ? "closed" : m.kind === "self-intersecting" ? "invalid" : "none";
-  traceMap.drawShapes(d.paths, d.dividers, fill);
+  traceMap.drawShapes(
+    d.paths,
+    d.dividers,
+    fill,
+    edit.live.map(({ face, section }) => ({ ring: face, ownColor: section.color })),
+  );
   if (!edit.dragging) {
     const drawing = edit.addingDivider || d.activeDivider !== null;
     // While a divider is drawn, + handles would take the clicks that should snap onto a line.

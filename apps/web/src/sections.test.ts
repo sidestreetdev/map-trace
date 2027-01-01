@@ -14,7 +14,13 @@ const EAST: LngLat = [-104.9994, 40.0003];
 
 let counter = 0;
 const newKey = () => `new-${++counter}`;
-const saved = (id: string, name: string, anchor: LngLat): SectionDraft => ({ key: id, id, name, anchor });
+const saved = (id: string, name: string, anchor: LngLat): SectionDraft => ({
+  key: id,
+  id,
+  name,
+  color: null,
+  anchor,
+});
 
 describe("layoutSections", () => {
   it("names new faces Section 1 and Section 2, and their areas sum to the ring", () => {
@@ -60,6 +66,16 @@ describe("layoutSections", () => {
   it("leaves an anchor that is away from the edges where it is", () => {
     const layout = layoutSections(computeFaces(RING, [[S, N]]), [saved("w", "West hay", WEST)], newKey);
     expect(layout.live.find((s) => s.section.id === "w")?.section.anchor).toEqual(WEST);
+  });
+
+  it("keeps the color of a section whose anchor moves, and gives a new section none", () => {
+    const nearDivider: LngLat = [-104.99961, 40.0003];
+    const colored = { ...saved("w", "West hay", nearDivider), color: "#123456" };
+    const layout = layoutSections(computeFaces(RING, [[S, N]]), [colored], newKey);
+    expect(layout.live.map((s) => [s.section.id, s.section.color])).toEqual([
+      ["w", "#123456"],
+      [null, null],
+    ]);
   });
 
   it("drops a new section that was never saved when it loses its face", () => {

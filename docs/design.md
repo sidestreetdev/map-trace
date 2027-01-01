@@ -38,6 +38,25 @@ its types.
 
 The `db` image adds the Debian PostGIS package to `postgres:17`. The `postgis/postgis` image has no arm64 build.
 
+## Section colors
+
+A section has its own color or none. Without one, the app uses the color of the trace. Thus a section follows its trace,
+and a change of the trace color needs no write for each section.
+
+A save in the editor does not send the section colors. The store finds the color of each section by its id. Thus an
+editor that was open during a color change cannot replace the new color. In PostGIS the column is `NULL` if a section has
+no color. In Firestore the field is missing, so documents from before this feature stay valid.
+
+A change of a section color sets "Last modified", but a change of the trace color does not. The Firestore rules accept a
+change of the sections only with a new `updatedAt`, and the API does the same. The list applies a new "Last modified"
+order the next time that it draws all rows. If it did this at once, it would close a color picker that the user opened
+during the save.
+
+Two sections with different colors can share a fence. Each section with its own color draws a line on its own inner side
+of the fence, so the fence shows both colors side by side. The map moves the line by a few pixels on the screen, and the
+stored points stay the same. A section without its own color shows the line of the trace on its side. On the outer
+boundary, a thin edge of the trace color stays outside the section color.
+
 ## GitHub Pages
 
 The publish workflow calls the CI workflow and waits for it. The checks and the publish step are thus one run of one
@@ -79,8 +98,8 @@ The rules also check the stored data:
 
 - A document has exactly the expected fields, with the correct types and size limits.
 - Each save adds 1 to `version`. If a different device saved first, the rules reject the save.
-- `createdAt` never changes. `updatedAt` is the time of the save. A change of only the color or the sharing can keep the
-  old `updatedAt`, because the trace itself did not change.
+- `createdAt` never changes. `updatedAt` is the time of the save. A change of only the color of the trace or the
+  sharing can keep the old `updatedAt`, because the trace itself did not change.
 - A new trace can have old dates, because an import restores a backup. No date can be in the future.
 
 The rules have limits. They do not calculate geometry, so a person with changed browser code can store wrong numbers in
@@ -165,6 +184,8 @@ The free plan of Firestore has no managed backups, so the app exports all traces
 `packages/core/src/backup.ts`, and both versions of the app use it.
 
 - The file has a format name and a format version. An app that does not know the version rejects the file.
+- Version 2 added the section colors. An app that does not know them would lose them, so the version changed. The app
+  writes version 2 and reads versions 1 and 2. The sections of a version 1 file have no own color.
 - The traces are in the custom order, so the file needs no positions.
 - The lengths and areas are only for `make compare-backups`. Other code must calculate them again from the points.
 - The file has no owner and no addresses.

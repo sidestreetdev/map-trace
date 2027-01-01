@@ -39,7 +39,12 @@ interface ImportOptions {
 function buildImportedTrace(trace: BackupTrace, createId: () => string): ImportedTrace {
   const { id, groupId, name, color, paths, dividers, createdAt, updatedAt } = trace;
   // Sections that are "saved" keep the order of the file. The calculation puts new ones in the order of the faces.
-  const sections = trace.sections.map(({ name, anchor }) => ({ id: createId(), name, anchor }));
+  const sections = trace.sections.map(({ name, color, anchor }) => ({
+    id: createId(),
+    name,
+    color: color?.toLowerCase() ?? null,
+    anchor,
+  }));
   const content = buildTraceUpdate(
     { name, color, paths, dividers },
     { saved: { color, sections }, createId },

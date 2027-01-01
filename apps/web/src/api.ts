@@ -58,6 +58,8 @@ export interface TraceApi {
   /** `opened` is the trace that the user started to edit. A newer saved version causes a TraceConflictError. */
   update(opened: Pick<SavedTrace, "id" | "version">, trace: TraceInput): Promise<SavedTrace>;
   setColor(id: string, color: string): Promise<TraceSummary>;
+  /** With null, the section uses the color of its trace. */
+  setSectionColor(traceId: string, sectionId: string, color: string | null): Promise<TraceSummary>;
   /** The ids can name traces and sections. An id that matches nothing is ignored. */
   summarize(ids: string[]): Promise<SelectionSummary>;
   /** Takes every trace id of the list, top first. */
@@ -95,6 +97,8 @@ export const api: TraceApi = {
   create: (trace) => callForTrace("POST", "/api/traces", trace),
   update: ({ id }, trace) => callForTrace("PUT", `/api/traces/${id}`, trace),
   setColor: (id: string, color: string) => call<TraceSummary>("PATCH", `/api/traces/${id}`, { color }),
+  setSectionColor: (traceId, sectionId, color) =>
+    call<TraceSummary>("PATCH", `/api/traces/${traceId}/sections/${sectionId}`, { color }),
   summarize: (ids: string[]) => call<SelectionSummary>("POST", "/api/traces/summary", { ids }),
   reorder: (ids: string[]) => call<void>("PUT", "/api/traces/order", { ids }),
   remove: (id: string) => call<void>("DELETE", `/api/traces/${id}`),

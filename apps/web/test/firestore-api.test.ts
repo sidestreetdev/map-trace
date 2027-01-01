@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { PALETTE } from "../../../packages/core/src/color.ts";
 import { CENTER, FIELD, N, OPEN, S, TRIANGLE, W } from "../../../packages/core/src/fixtures.ts";
 import { AccessMode, emailOf } from "../../../packages/firestore/test/environment.ts";
-import type { TraceInput } from "../src/api.ts";
+import type { Section, TraceInput } from "../src/api.ts";
 import { LIST_MAX_AGE_MS, TRACE_MAX_AGE_MS } from "../src/firestore-api.ts";
 import { TraceConflictError } from "../src/store-errors.ts";
 import { useStoreTestContext } from "./environment.ts";
@@ -60,6 +60,8 @@ const seedTrace = (changes?: DocumentData) => seedDocument(`traces/${SEEDED_ID}`
 const shareWithEveryRole = () =>
   seedTrace({ managers: [emailOf("manager")], editors: [emailOf("editor")], readers: [emailOf("reader")] });
 
+/** Two saves in the same millisecond have the same time. */
+const passServerTime = () => new Promise((resolve) => setTimeout(resolve, 5));
 const listNames = async (tab: { list(): Promise<{ name: string }[]> }) =>
   (await tab.list()).map((t) => t.name).sort();
 const listByPosition = async (tab: ReturnType<typeof openTab>) =>
@@ -333,6 +335,75 @@ describe("setColor", () => {
   });
 });
 
+describe("setSectionColor", () => {
+  /** A saved trace with three sections, and a tab of its owner. */
+  async function createDivided() {
+    const tab = openTab("owner");
+    const created = await tab.create(traceInput("Farm", DIVIDED));
+    const [first, second] = created.sections as [Section, Section];
+    return { tab, created, first, second };
+  }
+  const readColors = async (id: string) => (await openTab("owner").get(id)).sections.map((s) => s.color);
+
+  it("saves the color in lowercase, and changes updatedAt and nothing else", async () => {
+    const { tab, created, first } = await createDivided();
+    await passServerTime();
+    const [before] = await tab.list();
+    const saved = await tab.setSectionColor(created.id, first.id, "#ABCDEF");
+    expect(saved).toEqual({
+      ...before,
+      updatedAt: expect.any(String),
+      sections: before?.sections.map((s) => (s.id === first.id ? { ...s, color: "#abcdef" } : s)),
+    });
+    expect(Date.parse(saved.updatedAt)).toBeGreaterThan(Date.parse(created.updatedAt));
+    expect(await openTab("owner").list()).toEqual([saved]);
+  });
+
+  it("removes the stored color with null", async () => {
+    const { tab, created, first } = await createDivided();
+    await tab.setSectionColor(created.id, first.id, "#123456");
+    await tab.setSectionColor(created.id, first.id, null);
+    expect(await readColors(created.id)).toEqual([null, null, null]);
+    const stored = (await readDocument(`traces/${created.id}`)) as DocumentData;
+    expect(stored.sections[0]).not.toHaveProperty("color");
+  });
+
+  it("stays after an editor save that renames the sections", async () => {
+    const { tab, created, first } = await createDivided();
+    await tab.setSectionColor(created.id, first.id, "#123456");
+    const opened = await tab.get(created.id);
+    const sections = opened.sections.map(({ id, anchor }) => ({ id, name: "Renamed", anchor }));
+    await tab.update(opened, traceInput("Farm", { ...DIVIDED, sections }));
+    expect(await readColors(created.id)).toEqual(["#123456", null, null]);
+  });
+
+  it("keeps the change that a different tab made to another section", async () => {
+    const { tab, created, first, second } = await createDivided();
+    await openTab("owner").setSectionColor(created.id, first.id, "#111111");
+    await tab.setSectionColor(created.id, second.id, "#222222");
+    expect(await readColors(created.id)).toEqual(["#111111", "#222222", null]);
+  });
+
+  it("gives a conflict to an editor that was open before the change", async () => {
+    const { tab, created, first } = await createDivided();
+    await openTab("owner").setSectionColor(created.id, first.id, "#123456");
+    await expect(tab.update(created, traceInput("x", DIVIDED))).rejects.toThrow(TraceConflictError);
+  });
+
+  it("says that a section is missing if a different tab removed it", async () => {
+    const { tab, created, first } = await createDivided();
+    await openTab("owner").update(created, traceInput("Farm", { paths: [FIELD] }));
+    await expect(tab.setSectionColor(created.id, first.id, "#123456")).rejects.toThrow("Section not found");
+  });
+
+  it("rejects a color that is not a hex color", async () => {
+    const { tab, created, first } = await createDivided();
+    await expect(tab.setSectionColor(created.id, first.id, "red")).rejects.toThrow(
+      "A color must look like #1a2b3c.",
+    );
+  });
+});
+
 describe("remove", () => {
   it("deletes the trace and its place in the list, and keeps the other traces", async () => {
     const tab = openTab("owner");
@@ -496,6 +567,21 @@ describe("shared traces", () => {
     const tab = openTab("reader");
     await expect(tab.update(SEEDED, traceInput("x"))).rejects.toThrow(VIEW_ONLY_MESSAGE);
     await expect(tab.setColor(SEEDED_ID, "#123456")).rejects.toThrow(VIEW_ONLY_MESSAGE);
+  });
+
+  it("the editor can change a section color, and the reader cannot", async () => {
+    const created = await openTab("owner").create(traceInput("Farm", DIVIDED));
+    const sectionId = created.sections[0]?.id as string;
+    const stored = (await readDocument(`traces/${created.id}`)) as DocumentData;
+    await seedDocument(`traces/${created.id}`, {
+      ...stored,
+      editors: [emailOf("editor")],
+      readers: [emailOf("reader")],
+    });
+    const reader = openTab("reader");
+    await expect(reader.setSectionColor(created.id, sectionId, "#123456")).rejects.toThrow(VIEW_ONLY_MESSAGE);
+    const saved = await openTab("editor").setSectionColor(created.id, sectionId, "#123456");
+    expect(saved.sections[0]?.color).toBe("#123456");
   });
 
   it.each(["manager", "editor", "reader"])("the %s cannot delete the trace", async (name) => {

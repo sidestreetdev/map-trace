@@ -51,6 +51,7 @@ const lineTrace = (n: number, name: string) => ({
   dividers: [],
   sections: [],
 });
+// Version 1, so that these tests also show that the app still reads old files.
 const BACKUP = {
   format: "map-trace-backup",
   formatVersion: 1,
@@ -114,7 +115,7 @@ test("a bad file shows all problems and adds nothing", async ({ page }) => {
   await expect(page.getByTestId("backup-error")).toContainText('Trace "Lane":');
   await expect(page.getByTestId("backup-confirm")).toBeHidden();
 
-  await chooseFile(page, { ...BACKUP, formatVersion: 2 });
+  await chooseFile(page, { ...BACKUP, formatVersion: 3 });
   await expect(page.getByTestId("backup-error")).toContainText("different format version");
   await page.reload();
   await expect(page.getByTestId("trace-item")).toHaveCount(0);

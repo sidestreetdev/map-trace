@@ -3,6 +3,8 @@ import type { LngLat, Path } from "@map-trace/geo";
 export interface SectionSummary {
   id: string;
   name: string;
+  /** Null when the section uses the color of its trace. */
+  color: string | null;
   areaAcres: number;
   perimeterM: number;
 }
@@ -36,6 +38,7 @@ export interface Trace extends TraceSummary {
   sections: Section[];
 }
 
+/** It has no color, because a save keeps the color of each saved section. */
 export interface SectionInput {
   /** Missing for a section that the editor made since the last save. */
   id?: string;

@@ -3,6 +3,8 @@ import { InvalidBackupError, MAX_BACKUP_TRACES, parseBackup } from "./backup.ts"
 import { changedText, dividedTrace, exportText, GROUP, GROUP_ID, trace, traceId } from "./backup-fixtures.ts";
 import { CENTER, FIELD, N, S } from "./fixtures.ts";
 
+const SECTION = { name: "A", anchor: CENTER, areaAcres: 1, perimeterM: 1 };
+
 function findProblems(text: string): string[] {
   try {
     parseBackup(text);
@@ -31,6 +33,21 @@ describe("export and parse", () => {
     expect(parseBackup(exportText([divided])).groups).toEqual([GROUP]);
   });
 
+  it("gives the section colors back", () => {
+    const { sections } = dividedTrace(1);
+    const colored = sections.map((s, i) => (i === 0 ? { ...s, color: "#123456" } : s));
+    const [parsed] = parseBackup(exportText([dividedTrace(1, { sections: colored })])).traces;
+    expect(parsed?.sections.map((s) => s.color)).toEqual(["#123456", null]);
+  });
+
+  it("reads a version 1 file, which has no section colors", () => {
+    const text = changedText((f) => {
+      f.formatVersion = 1;
+      for (const section of f.traces[1].sections) delete section.color;
+    });
+    expect(parseBackup(text).traces[1]?.sections.map((s) => s.color)).toEqual([null, null]);
+  });
+
   it("lists the traces in the custom order", () => {
     const text = exportText([trace(1, { position: 5 }), trace(2, { position: -1 })]);
     expect(parseBackup(text).traces.map((t) => t.id)).toEqual([traceId(2), traceId(1)]);
@@ -51,7 +68,7 @@ describe("a bad file", () => {
     ["cut text", exportText([trace(1)]).slice(0, -5), "not complete"],
     ["other JSON", '{"type":"FeatureCollection"}', "not a map-trace backup"],
     ["a JSON list", "[]", "not a map-trace backup"],
-    ["a newer version", changedText((f) => (f.formatVersion = 2)), "different format version"],
+    ["a newer version", changedText((f) => (f.formatVersion = 3)), "different format version"],
     ["no traces", changedText((f) => delete f.traces), "no list of traces or groups"],
     ["too much text", " ".repeat(20_000_001), "larger than 20 MB"],
     ["too many traces", changedText((f) => (f.traces = Array(5001).fill(0))), "more than 5000 traces"],
@@ -84,6 +101,8 @@ describe("a bad file", () => {
     ["area", (t) => (t.areaAcres = -1), '"areaAcres" must be a number'],
     ["sections", (t) => (t.sections = {}), "no list of sections"],
     ["a section", (t) => (t.sections = [{ name: "A" }]), "Section 1 has no valid anchor"],
+    ["a section color", (t) => (t.sections = [{ ...SECTION, color: "red" }]), "A color must look like"],
+    ["a missing section color", (t) => (t.sections = [SECTION]), "A color must look like"],
   ])("names the trace with a bad field: %s", (_, change, message) => {
     const problems = findProblems(changedText((f) => change(f.traces[0])));
     expect(problems).toEqual([expect.stringContaining(message)]);

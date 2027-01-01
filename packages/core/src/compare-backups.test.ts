@@ -24,7 +24,7 @@ const field: BackupTrace = {
   groupId: null,
   areaAcres: 1,
   paths: [FIELD],
-  sections: [{ name: "North", anchor: CENTER, areaAcres: 1, perimeterM: 270 }],
+  sections: [{ name: "North", color: null, anchor: CENTER, areaAcres: 1, perimeterM: 270 }],
 };
 const OLD: Backup = {
   exportedAt: DATES.updatedAt,
@@ -63,6 +63,10 @@ describe("compareBackups", () => {
     [{ groupId: "town" }, "group: none -> Town"],
     [{ sections: [] }, "sections: North -> none"],
     [{ sections: [{ ...north, name: "South" }] }, "sections: North -> South"],
+    [
+      { sections: [{ ...north, color: "#22d3ee" }] },
+      'section "North" color: the color of the trace -> #22d3ee',
+    ],
     [{ sections: [{ ...north, anchor: [0, 0] }] }, 'section "North" anchor: '],
     [{ sections: [{ ...north, areaAcres: 1.1 }] }, 'section "North" area in acres: 1 -> 1.1'],
     [{ sections: [{ ...north, perimeterM: 271 }] }, 'section "North" perimeter in meters: 270 -> 271'],

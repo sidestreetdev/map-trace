@@ -164,19 +164,26 @@ export const DEFAULT_VIEW = { center: [-93.625, 42.03] as LngLat, zoom: 16 };
 // A new trace has no color until the API picks one on the first save.
 export const UNSAVED_COLOR = "#facc15";
 
+/** The area of one section, for a trace that is drawn as a whole. */
+export interface SectionArea {
+  ring: Path;
+  /** Null when the section uses the color of its trace. */
+  ownColor: string | null;
+}
+
 export interface ShownTrace {
   id: string;
   color: string;
   isClosed: boolean;
   paths: Path[];
   dividers: Path[];
+  sections: SectionArea[];
 }
 
 /** A section drawn as its own polygon. */
-export interface ShownSection {
+export interface ShownSection extends SectionArea {
   id: string;
-  color: string;
-  ring: Path;
+  traceColor: string;
 }
 
 export interface MapLabel {
@@ -219,17 +226,78 @@ export interface MapHandlers {
   onMidpointClick(line: LineKind, path: number, segment: number, p: LngLat): void;
 }
 
-const lineFeature = (coordinates: Path, properties: Record<string, string>): Feature => ({
+type FeatureProperties = Record<string, string | boolean>;
+
+const lineFeature = (coordinates: Path, properties: FeatureProperties): Feature => ({
   type: "Feature",
   properties,
   geometry: { type: "LineString", coordinates },
 });
 
-const polygonFeature = (ring: Path, properties: Record<string, string>): Feature => ({
+const polygonFeature = (ring: Path, properties: FeatureProperties): Feature => ({
   type: "Feature",
   properties,
   geometry: { type: "Polygon", coordinates: [ring] },
 });
+
+const LINE_WIDTH_PX = 3;
+const CASING_WIDTH_PX = 5;
+const CASING_COLOR = "#111827";
+const INVALID_COLOR = "#ef4444";
+const HAS_OWN_COLOR = "hasOwnColor";
+
+const sectionFeature = (
+  { ring, ownColor }: SectionArea,
+  traceColor: string,
+  properties: FeatureProperties,
+): Feature =>
+  polygonFeature(ring, {
+    ...properties,
+    color: ownColor ?? traceColor,
+    ...(ownColor === null ? {} : { [HAS_OWN_COLOR]: true }),
+  });
+
+/** One area for the whole ring, or one for each section if a section has its own color. */
+function areaFeatures(
+  ring: Path,
+  sections: SectionArea[],
+  traceColor: string,
+  properties: FeatureProperties,
+): Feature[] {
+  if (sections.every((s) => s.ownColor === null)) {
+    return [polygonFeature(ring, { ...properties, color: traceColor })];
+  }
+  return sections.map((section) => sectionFeature(section, traceColor, properties));
+}
+
+/**
+ * A line along the inner side of each section with its own color. Two neighbors thus show both colors side by side on
+ * the fence that they share. For a polygon, MapLibre moves a line with a positive offset to the inside.
+ */
+function ownColorLineLayer(
+  id: string,
+  source: string,
+  paint: { "line-color": string | ["get", string]; "line-width": number; "line-opacity"?: number },
+) {
+  return {
+    id,
+    type: "line" as const,
+    source,
+    filter: ["has", HAS_OWN_COLOR] as ["has", string],
+    layout: { "line-join": "round" as const },
+    paint: { ...paint, "line-offset": LINE_WIDTH_PX / 2 },
+  };
+}
+
+const ownColorCasingLayer = (id: string, source: string) =>
+  ownColorLineLayer(id, source, {
+    "line-color": CASING_COLOR,
+    "line-width": CASING_WIDTH_PX,
+    "line-opacity": 0.6,
+  });
+
+const ownColorLayer = (id: string, source: string) =>
+  ownColorLineLayer(id, source, { "line-color": ["get", "color"], "line-width": LINE_WIDTH_PX });
 
 const emptyFc = (): FeatureCollection => ({ type: "FeatureCollection", features: [] });
 
@@ -243,6 +311,7 @@ export class TraceMap {
   private previewFrom: LngLat | null = null;
   private lastPaths: Path[] = [];
   private lastDividers: Path[] = [];
+  private lastSections: SectionArea[] = [];
   private draggedAt = 0;
   private editColor = UNSAVED_COLOR;
   private lastShown: ShownTrace[] = [];
@@ -318,14 +387,16 @@ export class TraceMap {
       layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": "#111827", "line-width": 5, "line-opacity": 0.6 },
     });
+    m.addLayer(ownColorCasingLayer("selection-section-casing", "selection"));
     m.addLayer({
       id: "selection-lines",
       type: "line",
       source: "selection",
       filter: ["==", ["geometry-type"], "LineString"],
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": ["get", "color"], "line-width": 3 },
+      paint: { "line-color": ["get", "color"], "line-width": LINE_WIDTH_PX },
     });
+    m.addLayer(ownColorLayer("selection-section-lines", "selection"));
     m.addSource("fill", { type: "geojson", data: emptyFc() });
     m.addSource("lines", { type: "geojson", data: emptyFc() });
     m.addSource("preview", { type: "geojson", data: emptyFc() });
@@ -334,7 +405,7 @@ export class TraceMap {
       type: "fill",
       source: "fill",
       paint: {
-        "fill-color": ["match", ["get", "state"], "invalid", "#ef4444", this.editColor],
+        "fill-color": ["match", ["get", "state"], "invalid", INVALID_COLOR, ["get", "color"]],
         "fill-opacity": 0.25,
       },
     });
@@ -345,33 +416,34 @@ export class TraceMap {
       layout: { "line-cap": "round", "line-join": "round" },
       paint: { "line-color": "#111827", "line-width": 5, "line-opacity": 0.6 },
     });
+    m.addLayer(ownColorCasingLayer("section-casing", "fill"));
     m.addLayer({
       id: "lines",
       type: "line",
       source: "lines",
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": this.editColor, "line-width": 3 },
+      paint: { "line-color": this.editColor, "line-width": LINE_WIDTH_PX },
     });
+    m.addLayer(ownColorLayer("section-lines", "fill"));
     m.addLayer({
       id: "preview",
       type: "line",
       source: "preview",
       paint: { "line-color": this.editColor, "line-width": 2, "line-dasharray": [2, 2] },
     });
-    this.drawShapes(this.lastPaths, this.lastDividers, "none");
+    this.drawShapes(this.lastPaths, this.lastDividers, "none", this.lastSections);
     this.drawSelection(this.lastShown, this.lastShownSections);
   }
 
-  /** Sets the color of the trace in the editor. */
+  /** Sets the color of the trace in the editor. The fill takes it at the next drawShapes. */
   setEditColor(color: string) {
     this.editColor = color;
     if (!this.map.getLayer("lines")) return;
     this.map.setPaintProperty("lines", "line-color", color);
     this.map.setPaintProperty("preview", "line-color", color);
-    this.map.setPaintProperty("fill", "fill-color", ["match", ["get", "state"], "invalid", "#ef4444", color]);
   }
 
-  /** Draws the selected traces and sections, each in the color of its trace. */
+  /** Draws the selected traces and sections. A section without its own color has the color of its trace. */
   drawSelection(traces: ShownTrace[], sections: ShownSection[]) {
     this.lastShown = traces;
     this.lastShownSections = sections;
@@ -381,13 +453,16 @@ export class TraceMap {
         ...traces.flatMap((t) => {
           const props = { id: t.id, color: t.color };
           return [
-            ...(t.isClosed && t.paths[0] ? [polygonFeature(t.paths[0], props)] : []),
+            ...(t.isClosed && t.paths[0] ? areaFeatures(t.paths[0], t.sections, t.color, { id: t.id }) : []),
             ...[...t.paths, ...t.dividers].map((p) => lineFeature(p, props)),
           ];
         }),
         ...sections.flatMap((s) => {
-          const props = { id: s.id, color: s.color, kind: "section" };
-          return [polygonFeature(s.ring, props), lineFeature(s.ring, props)];
+          const props = { id: s.id, kind: "section" };
+          const area = sectionFeature(s, s.traceColor, props);
+          return s.ownColor === null
+            ? [area, lineFeature(s.ring, { ...props, color: s.traceColor })]
+            : [area];
         }),
       ],
     });
@@ -415,9 +490,10 @@ export class TraceMap {
   }
 
   /** Redraws lines and fill only. Cheap enough to call on every drag frame. */
-  drawShapes(paths: Path[], dividers: Path[], fill: FillState) {
+  drawShapes(paths: Path[], dividers: Path[], fill: FillState, sections: SectionArea[]) {
     this.lastPaths = paths;
     this.lastDividers = dividers;
+    this.lastSections = sections;
     const lines = this.map.getSource<GeoJSONSource>("lines");
     if (!lines) return;
     lines.setData({
@@ -430,13 +506,7 @@ export class TraceMap {
         ? emptyFc()
         : {
             type: "FeatureCollection",
-            features: [
-              {
-                type: "Feature",
-                properties: { state: fill },
-                geometry: { type: "Polygon", coordinates: [ring] },
-              },
-            ],
+            features: areaFeatures(ring, sections, this.editColor, { state: fill }),
           },
     );
     this.drawPreview();

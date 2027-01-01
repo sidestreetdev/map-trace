@@ -43,6 +43,10 @@ test("exports the traces of the version without login", async ({ page, request }
     data: { name: "Field", paths: [RING], dividers: [DIVIDER], sections },
   });
   expect(renamed.ok()).toBe(true);
+  const colored = await request.patch(`/api/traces/${field.id}/sections/${field.sections[0].id}`, {
+    data: { color: "#abcdef" },
+  });
+  expect(colored.ok()).toBe(true);
   const fence = await post(request, "/api/traces", {
     name: "Fence",
     paths: [LINE, DIVIDER],

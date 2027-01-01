@@ -33,7 +33,7 @@ test("export all traces to a file", async ({ page, request }) => {
   expect(download.suggestedFilename()).toMatch(/^map-trace-backup-\d{4}-\d{2}-\d{2}\.json$/);
   await expect(page.getByTestId("backup-status")).toContainText("Exported");
   const backup = JSON.parse(await readFile(await download.path(), "utf8"));
-  expect(backup).toMatchObject({ format: "map-trace-backup", formatVersion: 1 });
+  expect(backup).toMatchObject({ format: "map-trace-backup", formatVersion: 2 });
   expect(backup.groups).toContainEqual(group);
   expect(backup.traces).toContainEqual(
     expect.objectContaining({ id: trace.id, groupId: group.id, createdAt: trace.createdAt, paths }),

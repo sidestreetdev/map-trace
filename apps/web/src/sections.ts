@@ -15,6 +15,8 @@ export interface SectionDraft {
   key: string;
   id: string | null;
   name: string;
+  /** Null when the section uses the color of its trace. */
+  color: string | null;
   anchor: LngLat;
 }
 
@@ -95,7 +97,7 @@ export function layoutSections(faces: Path[], sections: SectionDraft[], newKey: 
     const ring = faces[face] as Path;
     const name = nextSectionName(names);
     names.push(name);
-    const s: SectionDraft = { key: newKey(), id: null, name, anchor: pointInside(ring) };
+    const s: SectionDraft = { key: newKey(), id: null, name, color: null, anchor: pointInside(ring) };
     kept.push(s);
     faceOf.set(s, ring);
   });

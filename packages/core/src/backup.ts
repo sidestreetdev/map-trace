@@ -13,7 +13,9 @@ import {
 import type { AllTraces, TraceGroup } from "./types.ts";
 
 const BACKUP_FORMAT = "map-trace-backup";
-const BACKUP_FORMAT_VERSION = 1;
+// Version 2 added the section colors. An app that does not know them would lose them, so it must reject the file.
+const BACKUP_FORMAT_VERSION = 2;
+const VERSION_WITHOUT_SECTION_COLORS = 1;
 
 // An import of the largest file needs about 10,000 writes. The free plan of Firestore has 20,000 each day.
 export const MAX_BACKUP_TRACES = 5000;
@@ -27,6 +29,8 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export interface BackupSection {
   name: string;
+  /** Null when the section uses the color of its trace. */
+  color: string | null;
   anchor: LngLat;
   areaAcres: number;
   perimeterM: number;
@@ -88,8 +92,9 @@ export function buildBackup({ traces, groups }: AllTraces, exportedAt: Date): Ba
         areaAcres: t.areaAcres,
         paths: t.paths,
         dividers: t.dividers,
-        sections: t.sections.map(({ name, anchor, areaAcres, perimeterM }) => ({
+        sections: t.sections.map(({ name, color, anchor, areaAcres, perimeterM }) => ({
           name,
+          color,
           anchor,
           areaAcres,
           perimeterM,
@@ -175,6 +180,7 @@ function assertBackupSection(section: unknown, number: number) {
   assertThat(isAmount(section.areaAcres), `Section ${number} has no valid area.`);
   assertThat(isAmount(section.perimeterM), `Section ${number} has no valid perimeter.`);
   assertName(section.name);
+  if (section.color !== null) assertColor(section.color);
 }
 
 const traceChecks = (trace: Record<string, unknown>, usedIds: Set<unknown>, groupIds: Set<unknown>) => [
@@ -210,6 +216,13 @@ function checkItems(
   return { valid, problems };
 }
 
+/** Gives a trace of a version 1 file the section colors of version 2. Bad data stays as it is for the checks. */
+function addSectionColors(trace: unknown): unknown {
+  if (!isRecord(trace) || !Array.isArray(trace.sections)) return trace;
+  const sections = trace.sections.map((s: unknown) => (isRecord(s) ? { ...s, color: null } : s));
+  return { ...trace, sections };
+}
+
 function parseFile(text: string): Record<string, unknown> & { traces: unknown[]; groups: unknown[] } {
   const fail = (problem: string): never => {
     throw new InvalidBackupError([problem]);
@@ -224,9 +237,10 @@ function parseFile(text: string): Record<string, unknown> & { traces: unknown[];
     return fail("The file is not a map-trace backup, or it is not complete.");
   }
   if (!isRecord(file) || file.format !== BACKUP_FORMAT) return fail("The file is not a map-trace backup.");
-  if (file.formatVersion !== BACKUP_FORMAT_VERSION) {
+  const isOldVersion = file.formatVersion === VERSION_WITHOUT_SECTION_COLORS;
+  if (!isOldVersion && file.formatVersion !== BACKUP_FORMAT_VERSION) {
     return fail(
-      `The file has a different format version. This app reads only version ${BACKUP_FORMAT_VERSION}.`,
+      `The file has a different format version. This app reads only versions ${VERSION_WITHOUT_SECTION_COLORS} and ${BACKUP_FORMAT_VERSION}.`,
     );
   }
   const { traces, groups } = file;
@@ -234,7 +248,7 @@ function parseFile(text: string): Record<string, unknown> & { traces: unknown[];
     return fail("The file has no list of traces or groups.");
   const limitProblem = findLimitProblem({ traces, groups }, byteCount);
   if (limitProblem) fail(limitProblem);
-  return { ...file, traces, groups };
+  return { ...file, traces: isOldVersion ? traces.map(addSectionColors) : traces, groups };
 }
 
 /** The valid traces and groups of a backup, and the problems of all others. */
