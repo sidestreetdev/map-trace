@@ -7,6 +7,7 @@
   "types": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./backup": "./src/backup.ts",
     "./color": "./src/color.ts",
     "./types": "./src/types.ts"
   },

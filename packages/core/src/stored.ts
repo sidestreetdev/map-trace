@@ -3,6 +3,8 @@ import {
   assertDividers,
   assertPaths,
   InvalidTraceError,
+  isAmount,
+  isAmountOrNull,
   isColor,
   isName,
   isPoint,
@@ -104,9 +106,6 @@ const isId = (value: unknown): value is string => typeof value === "string" && v
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
 const isText = (value: unknown): value is string => typeof value === "string";
 const isTextList = (value: unknown): value is string[] => Array.isArray(value) && value.every(isText);
-const isAmount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0;
-const isAmountOrNull = (value: unknown): value is number | null => value === null || isAmount(value);
 const isVersion = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
 const isTextMap = (value: unknown): value is Record<string, string> =>
   isRecord(value) && Object.values(value).every(isText);

@@ -22,7 +22,7 @@ AS_HOST_USER = --user "$$(id -u):$$(id -g)"
 SITE_VARIABLES := VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_APP_ID
 EMULATOR_VARIABLES := VITE_AUTH_EMULATOR_URL VITE_FIRESTORE_EMULATOR_HOST VITE_FIRESTORE_EMULATOR_PORT
 
-.PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login site test-site dev dev-down dev-clean lint fmt clean
+.PHONY: help up down logs build ps test test-build test-api test-rules test-store e2e e2e-login site test-site compare-backups dev dev-down dev-clean lint fmt clean
 
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -105,6 +105,19 @@ test-site: ## Test the static site in dist/ (run make site first)
 	@test -f dist/index.html || { echo "make test-site: dist/ has no site. Run make site first." >&2; exit 1; }
 	@mkdir -p test-results/site
 	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) test-site
+
+# The shell reads the two paths from the environment, so a path can have spaces.
+compare-backups: export OLD := $(OLD)
+compare-backups: export NEW := $(NEW)
+compare-backups: ## Compare two exported files: make compare-backups OLD=<file> NEW=<file>
+	@old="$${OLD/#\~/$$HOME}"; new="$${NEW/#\~/$$HOME}"; \
+	for file in "$$old" "$$new"; do \
+	  if [ ! -f "$$file" ]; then echo "make compare-backups: no file at \"$$file\". Set OLD and NEW." >&2; exit 1; fi; \
+	done; \
+	absolute() { echo "$$(cd "$$(dirname "$$1")" && pwd)/$$(basename "$$1")"; }; \
+	$(DEV_COMPOSE) run --rm --build $(AS_HOST_USER) \
+	  -v "$$(absolute "$$old"):/backups/old.json:ro" -v "$$(absolute "$$new"):/backups/new.json:ro" tools \
+	  node packages/core/src/compare-backups-cli.ts /backups/old.json /backups/new.json
 
 lint: ## Lint, format check, and type check
 	$(DEV_COMPOSE) run --rm --build tools npm run lint

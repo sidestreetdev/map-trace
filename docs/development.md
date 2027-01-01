@@ -101,6 +101,21 @@ your saved traces.
 An editor needs the packages on your computer to show type hints. This is optional: install Node.js 24, and run
 `npm install`. The containers do not use this `node_modules` folder.
 
+## Compare two backups
+
+```sh
+make compare-backups OLD=~/Downloads/old.json NEW=~/Downloads/new.json
+```
+
+This compares two files that "Export all traces" made. It shows each difference in the names, points, dividers, sections,
+colors, dates, groups, order, lengths, and areas. If there is a difference, the command fails.
+
+- Points, dates, and colors must be equal. Lengths and areas can differ by 1 part in 1,000,000, because PostGIS and the
+  browser calculate them in different ways.
+- The command finds each trace by its id. If the id is not in the other file, it uses the creation date.
+
+A backup has private data. Git and the images ignore files with the name `map-trace-backup*.json`.
+
 ## Build the static site
 
 `make site` builds the web app as static files in `dist/`. `make test-site` opens these files in a browser, from a

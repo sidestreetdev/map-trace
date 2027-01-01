@@ -12,6 +12,7 @@ import {
 } from "@map-trace/geo";
 import { ACCESS_HASH, createAccessView } from "./access-screen.ts";
 import type { DamagedTrace, SavedTrace, Section, Trace, TraceGroup, TraceSummary } from "./api.ts";
+import { createBackupPanel } from "./backup-panel.ts";
 import {
   acceptsNewPoints,
   addPoint,
@@ -116,6 +117,8 @@ if (account) {
 const accessView =
   accessAdmin &&
   createAccessView({ admin: accessAdmin, onOpen: () => go(ACCESS_HASH), onClose: () => go("#/") });
+
+const backupPanel = createBackupPanel(api);
 
 let edit: EditState | null = null;
 
@@ -527,6 +530,7 @@ async function showList(error?: string) {
       <button data-testid="sort-direction"></button>
     </div>
     <ul class="traces" data-testid="trace-list"><li class="muted">Loading…</li></ul>`;
+  panel.append(backupPanel);
   $<HTMLButtonElement>("[data-testid=new-trace]").onclick = () => go("#/new");
   $<HTMLButtonElement>("[data-testid=new-group]").onclick = newGroup;
   $<HTMLButtonElement>("[data-testid=fit-selection]").onclick = fitSelection;

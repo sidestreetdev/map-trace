@@ -169,6 +169,16 @@ The server stores the custom order, so all browsers show the same order. The bro
 direction in `localStorage` (key `map-trace.sort`). Thus each browser has its own sort choice. A sort change does not
 change the selection, the colors, or the totals.
 
+## Back up your traces
+
+Click "Export all traces" below the trace list. The browser downloads the file `map-trace-backup-<date>.json`. It has
+all traces with their points, dividers, sections, colors, dates, groups, and custom order. Keep the file in a safe
+place. The version with login has no other backup.
+
+If the stored data of a trace is damaged, the file does not have this trace. The app then shows its name.
+
+To compare two of these files, see [Compare two backups](development.md#compare-two-backups).
+
 ## Boundaries and place names
 
 The map draws country and state or province borders, place names (countries, states, cities, towns), and roads with

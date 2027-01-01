@@ -5,3 +5,4 @@ playwright-report
 .git
 **/*.tsbuildinfo
 .env
+**/map-trace-backup*.json

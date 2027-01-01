@@ -40,6 +40,10 @@ const isWithin = (value: unknown, limit: number) =>
 export const isPoint = (value: unknown): value is LngLat =>
   Array.isArray(value) && value.length === 2 && isWithin(value[0], MAX_LNG) && isWithin(value[1], MAX_LAT);
 
+export const isAmount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+export const isAmountOrNull = (value: unknown): value is number | null => value === null || isAmount(value);
+
 export function assertName(name: unknown): asserts name is string {
   if (!isName(name)) throw new InvalidTraceError(`A name needs 1 to ${MAX_NAME_LENGTH} characters.`);
 }
