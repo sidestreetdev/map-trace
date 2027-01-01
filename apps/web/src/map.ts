@@ -3,6 +3,7 @@ import {
   type GeoJSONSource,
   GeolocateControl,
   type IControl,
+  type LngLat as LngLatObject,
   Map as MapLibreMap,
   Marker,
   NavigationControl,
@@ -18,6 +19,7 @@ setWorkerUrl(workerUrl);
 
 import type { Feature, FeatureCollection } from "geojson";
 import { LineKind, type VertexRef } from "./editor.ts";
+import { type LabelSize, type PixelPoint, placeLabels } from "./label-placement.ts";
 
 const OVERLAY_KEY = "map-trace.overlay";
 // Esri place tiles hold names only to zoom 15 (zoom 16 is blank outside a few big cities). MapLibre stretches zoom 15
@@ -31,6 +33,7 @@ const ESRI_REFERENCE = "https://server.arcgisonline.com/ArcGIS/rest/services/Ref
 
 const SECTION_LABELS_KEY = "map-trace.section-labels";
 const SECTION_LABELS_HIDDEN_CLASS = "section-labels-hidden";
+const NO_ROOM_CLASS = "no-room";
 const TAG_ICON = `<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2"
   stroke-linejoin="round" aria-hidden="true"><path d="M3 3h9l9 9-9 9-9-9z" /><circle cx="8" cy="8" r="1.5" /></svg>`;
 
@@ -191,6 +194,17 @@ export interface MapLabel {
   /** Shows after the text, in the font for numbers. */
   measurement?: string;
   at: LngLat;
+  /** The ring of the section. A label that has to move stays in it. */
+  sectionRing: Path;
+}
+
+interface DrawnLabel {
+  marker: Marker;
+  sectionRing: Path;
+  /** The part of the label that goes away first if there is no room. Null for a label with only a name. */
+  area: HTMLElement | null;
+  nameSize: LabelSize;
+  fullSize: LabelSize;
 }
 
 /** The editor and the selection each keep their own labels. */
@@ -306,7 +320,7 @@ export class TraceMap {
   readonly ready: Promise<void>;
   readonly locate: GeolocateControl;
   private markers: Marker[] = [];
-  private labels = new Map<LabelSet, Marker[]>();
+  private labels = new Map<LabelSet, DrawnLabel[]>();
   private preview: LngLat | null = null;
   private previewFrom: LngLat | null = null;
   private lastPaths: Path[] = [];
@@ -331,6 +345,8 @@ export class TraceMap {
       dragRotate: false,
       pitchWithRotate: false,
       touchPitch: false,
+      // Shift+Up can still tilt the map without this. On a tilted map, a pan changes the distances between labels.
+      maxPitch: 0,
     });
     this.map.addControl(new NavigationControl({ showCompass: false }), "top-right");
     this.map.addControl(createOverlayControl(), "top-right");
@@ -356,6 +372,14 @@ export class TraceMap {
       // Clicks on point and + handles bubble up to the map; those handles act on their own.
       if (e.originalEvent.target !== this.map.getCanvas()) return;
       handlers.onMapClick([e.lngLat.lng, e.lngLat.lat], e.point);
+    });
+    // Not on a pan: it does not change the distances between labels, so they keep their places.
+    this.map.on("zoom", () => this.placeSectionLabels());
+    this.map.on("rotate", () => this.placeSectionLabels());
+    // The labels can show in a fallback font first, with a different width.
+    document.fonts.addEventListener("loadingdone", () => {
+      this.measureLabels(this.allLabels());
+      this.placeSectionLabels();
     });
     this.map.on("mousemove", (e) => {
       if (this.previewFrom === null) return;
@@ -470,23 +494,73 @@ export class TraceMap {
 
   /** Shows names at points on the map. HTML markers need no glyph source, which the raster style does not have. */
   setLabels(set: LabelSet, labels: MapLabel[]) {
-    for (const m of this.labels.get(set) ?? []) m.remove();
-    this.labels.set(
-      set,
-      labels.map((l) => {
-        const el = document.createElement("div");
-        el.className = "section-label";
-        el.dataset.testid = "section-label";
-        el.textContent = l.text;
-        if (l.measurement) {
-          const measurement = document.createElement("span");
-          measurement.className = "measurement";
-          measurement.textContent = l.measurement;
-          el.append(" · ", measurement);
-        }
-        return new Marker({ element: el }).setLngLat(l.at).addTo(this.map);
-      }),
+    for (const { marker } of this.labels.get(set) ?? []) marker.remove();
+    const drawn = labels.map((l) => this.drawLabel(l));
+    this.labels.set(set, drawn);
+    this.measureLabels(drawn);
+    this.placeSectionLabels();
+  }
+
+  private drawLabel({ text, measurement, at, sectionRing }: MapLabel): DrawnLabel {
+    const el = document.createElement("div");
+    el.className = "section-label";
+    el.dataset.testid = "section-label";
+    el.textContent = text;
+    let area: HTMLElement | null = null;
+    if (measurement) {
+      const value = document.createElement("span");
+      value.className = "measurement";
+      value.textContent = measurement;
+      area = document.createElement("span");
+      area.append(" · ", value);
+      el.append(area);
+    }
+    const marker = new Marker({ element: el }).setLngLat(at).addTo(this.map);
+    const unmeasured = { width: 0, height: 0 };
+    return { marker, sectionRing, area, nameSize: unmeasured, fullSize: unmeasured };
+  }
+
+  private allLabels(): DrawnLabel[] {
+    // The editor goes first, so its labels win a place before the labels of the selection.
+    return [LabelSet.Edit, LabelSet.Selection].flatMap((set) => this.labels.get(set) ?? []);
+  }
+
+  private measureLabels(labels: DrawnLabel[]) {
+    // All writes go before the first read, so the browser calculates the layout only once.
+    for (const { area } of labels) if (area) area.hidden = false;
+    for (const label of labels) {
+      const { width, height } = label.marker.getElement().getBoundingClientRect();
+      const areaWidth = label.area?.getBoundingClientRect().width ?? 0;
+      label.fullSize = { width, height };
+      label.nameSize = { width: width - areaWidth, height };
+    }
+  }
+
+  /** Moves, shortens, or hides labels so that no two overlap. The anchors of the sections do not change. */
+  private placeSectionLabels() {
+    const labels = this.allLabels();
+    const toPixels = (p: LngLat | LngLatObject): PixelPoint => {
+      const { x, y } = this.map.project(p);
+      return [x, y];
+    };
+    const placements = placeLabels(
+      labels.map(({ marker, sectionRing, nameSize, fullSize }) => ({
+        anchor: toPixels(marker.getLngLat()),
+        sectionRing: sectionRing.map(toPixels),
+        nameSize,
+        fullSize,
+      })),
     );
+    labels.forEach(({ marker, area }, i) => {
+      const placement = placements[i] ?? null;
+      marker.getElement().classList.toggle(NO_ROOM_CLASS, placement === null);
+      if (placement === null) return;
+      if (area) area.hidden = !placement.showsArea;
+      const [x, y] = placement.offset;
+      const current = marker.getOffset();
+      // setOffset rounds the position, which makes an animated zoom less smooth. So call it only for a real move.
+      if (current.x !== x || current.y !== y) marker.setOffset([x, y]);
+    });
   }
 
   /** Redraws lines and fill only. Cheap enough to call on every drag frame. */

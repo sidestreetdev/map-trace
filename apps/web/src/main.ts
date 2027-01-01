@@ -411,7 +411,8 @@ function shownItems(preview?: ColorPreview): ShownItems {
       const sectionSelected = selected.has(s.id);
       if (sectionSelected)
         items.sections.push({ id: s.id, traceColor: color, ownColor: s.ownColor, ring: s.ring });
-      if (traceSelected || sectionSelected) items.labels.push({ text: s.name, at: s.anchor });
+      if (traceSelected || sectionSelected)
+        items.labels.push({ text: s.name, at: s.anchor, sectionRing: s.ring });
     }
   }
   return items;
@@ -1581,6 +1582,7 @@ function renderSections(e: EditState) {
       text: s.section.name,
       measurement: formatAcres(s.areaAcres),
       at: s.section.anchor,
+      sectionRing: s.face,
     })),
   );
 }
