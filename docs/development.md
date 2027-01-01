@@ -113,6 +113,8 @@ make compare-backups OLD=~/Downloads/old.json NEW=~/Downloads/new.json
 This compares two files that "Export all traces" made. It shows each difference in the names, points, dividers, sections,
 colors, dates, groups, order, lengths, and areas. If there is a difference, the command fails.
 
+- You can compare a file of format version 1 with a file of version 2. The old file has no section colors, so each
+  section color in the new file is a difference.
 - Points, dates, and colors must be equal. Lengths and areas can differ by 1 part in 1,000,000, because PostGIS and the
   browser calculate them in different ways.
 - The command finds each trace by its id. If the id is not in the other file, it uses the creation date.

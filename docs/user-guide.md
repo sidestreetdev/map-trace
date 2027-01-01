@@ -268,6 +268,23 @@ agree, and it shows the names of the sections that the save deletes.
 
 In the trace list, a trace with sections has an arrow. Click it to show the sections as rows under the trace. The
 browser keeps the open traces in `localStorage` (key `map-trace.sections-open`). Each section row has a checkbox. A
-selected section draws as its own polygon in the color of its trace. The section names show on the map when the trace
+selected section draws as its own polygon. The section names show on the map when the trace
 or the section is selected, unless you hide the labels. "Select all" selects traces only. A section stays in its trace,
 so the group of a section is the group of its trace.
+
+### Section colors
+
+A section has the color of its trace until you give it its own color. If you change the color of the trace, each section
+without its own color changes too.
+
+1. In the trace list, click the arrow of the trace to show its sections.
+2. Click the color dot of a section and pick a color. The app saves the color when the picker closes.
+3. To use the color of the trace again, click the "↺" button in the row of the section.
+
+The map shows the section colors when you select the section, when you select only its trace, and in the editor. If two
+sections with different colors share a fence, the fence shows both colors side by side. Each color is on the side of its
+section.
+
+A section keeps its color when you rename it, move its points, or save the trace. If two sections become one, the section
+that stays keeps its color. A new section has no color of its own. A change of a section color also changes the "Last
+modified" date of the trace.
