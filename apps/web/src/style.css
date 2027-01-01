@@ -551,7 +551,7 @@ body[data-screen] #panel {
 }
 .traces .sections {
   flex-basis: 100%;
-  padding-left: 28px;
+  padding-left: 10px;
 }
 .traces .section {
   display: flex;
@@ -559,8 +559,20 @@ body[data-screen] #panel {
   gap: 8px;
   padding: 4px 0;
 }
+.traces .section :is(input, .meta) {
+  flex: none;
+}
 .traces .section .name {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+.traces .reset {
+  flex: none;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  color: var(--text);
 }
 .vertex.divider {
   border-radius: 3px;

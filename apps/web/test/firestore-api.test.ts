@@ -343,8 +343,7 @@ describe("setSectionColor", () => {
     const [first, second] = created.sections as [Section, Section];
     return { tab, created, first, second };
   }
-  const readColors = async (id: string) =>
-    (await openTab("owner").get(id)).sections.map((s) => s.color);
+  const readColors = async (id: string) => (await openTab("owner").get(id)).sections.map((s) => s.color);
 
   it("saves the color in lowercase, and changes updatedAt and nothing else", async () => {
     const { tab, created, first } = await createDivided();

@@ -57,7 +57,10 @@ async function insertOldDividedTrace() {
     `INSERT INTO traces (name, color, geom, dividers, is_closed, distance_m, area_acres)
      VALUES ($1, '#facc15', ST_SetSRID(ST_GeomFromGeoJSON($2), 4326), ST_SetSRID(ST_GeomFromGeoJSON($3), 4326),
              true, 100, 1)`,
-    [OLD_DIVIDED, ...[RING, DIVIDER].map((line) => JSON.stringify({ type: "MultiLineString", coordinates: [line] }))],
+    [
+      OLD_DIVIDED,
+      ...[RING, DIVIDER].map((line) => JSON.stringify({ type: "MultiLineString", coordinates: [line] })),
+    ],
   );
   const halves: [string, number, number][] = [
     ["West", -105, -104.9996],
