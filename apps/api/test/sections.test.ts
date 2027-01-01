@@ -42,6 +42,7 @@ const RING: Path = [SW, S, SE, E, NE, N, NW, W, SW];
 interface Section {
   id: string;
   name: string;
+  color: string | null;
   areaAcres: number;
   perimeterM: number;
   anchor: LngLat;
@@ -49,6 +50,7 @@ interface Section {
 }
 interface Trace {
   id: string;
+  updatedAt: string;
   distanceM: number;
   areaAcres: number;
   dividers: Path[];
@@ -105,6 +107,7 @@ describe("sections", () => {
     expect(list[0].sections[0]).toEqual({
       id: t.sections[0]?.id,
       name: t.sections[0]?.name,
+      color: null,
       areaAcres: t.sections[0]?.areaAcres,
       perimeterM: t.sections[0]?.perimeterM,
     });
@@ -302,5 +305,93 @@ describe("sections", () => {
       relClose(body.coveredAcres, west.areaAcres, 1e-6);
       relClose(body.coveredDistanceM, west.perimeterM, 1e-6);
     });
+  });
+});
+
+describe("section colors", () => {
+  const UNKNOWN_ID = "00000000-0000-4000-8000-000000000000";
+  const patchColor = (traceId: string, sectionId: string, color: unknown) =>
+    app.inject({
+      method: "PATCH",
+      url: `/api/traces/${traceId}/sections/${sectionId}`,
+      payload: { color },
+    });
+  const read = async (id: string) =>
+    (await app.inject({ method: "GET", url: `/api/traces/${id}` })).json() as Trace;
+  const createColored = async (dividers: Path[]) => {
+    const trace = await createOk(dividers);
+    const { id } = sectionWest(trace);
+    const res = await patchColor(trace.id, id, "#123ABC");
+    expect(res.statusCode, res.body).toBe(200);
+    return { trace, id, patched: res.json() as Trace };
+  };
+  const colorOf = (trace: Trace, id: string) => trace.sections.find((s) => s.id === id)?.color;
+
+  it("gives a new section no color of its own, in the list and on read", async () => {
+    const created = await createOk([[S, N]]);
+    const [listed] = (await app.inject({ method: "GET", url: "/api/traces" })).json() as Trace[];
+    for (const trace of [created, listed as Trace]) {
+      expect(trace.sections.map((s) => s.color)).toEqual([null, null]);
+    }
+  });
+
+  it("stores the color in lowercase and returns the trace in the list form", async () => {
+    const { trace, id, patched } = await createColored([[S, N]]);
+    const [listed] = (await app.inject({ method: "GET", url: "/api/traces" })).json() as Trace[];
+    expect(patched).toEqual(listed);
+    expect(colorOf(patched, id)).toBe("#123abc");
+    const saved = await read(trace.id);
+    expect(saved.sections.map((s) => s.color).sort()).toEqual(["#123abc", null]);
+  });
+
+  it("sets updatedAt", async () => {
+    const trace = await createOk([[S, N]]);
+    await pool.query("UPDATE traces SET updated_at = '2024-05-01' WHERE id = $1", [trace.id]);
+    const before = Date.now();
+    const patched = (await patchColor(trace.id, sectionWest(trace).id, "#123abc")).json() as Trace;
+    expect(Math.abs(Date.parse(patched.updatedAt) - before)).toBeLessThan(60_000);
+  });
+
+  it("removes the color with null", async () => {
+    const { trace, id } = await createColored([[S, N]]);
+    expect((await patchColor(trace.id, id, null)).statusCode).toBe(200);
+    expect(colorOf(await read(trace.id), id)).toBeNull();
+  });
+
+  it("keeps the color when PUT renames the section and moves the divider", async () => {
+    const { trace, id } = await createColored([[S, N]]);
+    const sections = trace.sections.map((s) => ({ id: s.id, name: "Renamed", anchor: s.anchor }));
+    const saved = await putOk(trace.id, { dividers: [[S, [-104.99955, 40.0003], N]], sections });
+    expect(colorOf(saved, id)).toBe("#123abc");
+    expect(saved.sections.filter((s) => s.color !== null)).toHaveLength(1);
+  });
+
+  it("keeps the color of the section that stays after a merge", async () => {
+    const trace = await createOk([
+      [S, CENTER, N],
+      [W, CENTER],
+    ]);
+    const older = sectionWest(trace);
+    await patchColor(trace.id, older.id, "#123abc");
+    const merged = await putOk(trace.id, { dividers: [[S, CENTER, N]] });
+    expect(merged.sections).toHaveLength(2);
+    expect(colorOf(merged, older.id)).toBe("#123abc");
+  });
+
+  it.each(["red", "#12345", "", 5, undefined])("rejects the color %j with 400", async (color) => {
+    const { trace, id } = await createColored([[S, N]]);
+    expect((await patchColor(trace.id, id, color)).statusCode).toBe(400);
+    expect(colorOf(await read(trace.id), id)).toBe("#123abc");
+  });
+
+  it("gives 404 for an unknown trace, and for a section of a different trace", async () => {
+    const trace = await createOk([[S, N]]);
+    const other = await createOk([[S, N]]);
+    const unknown = await patchColor(UNKNOWN_ID, sectionWest(trace).id, "#123abc");
+    expect([unknown.statusCode, unknown.json().message]).toEqual([404, "Trace not found"]);
+    const foreign = await patchColor(trace.id, sectionWest(other).id, "#123abc");
+    expect([foreign.statusCode, foreign.json().message]).toEqual([404, "Section not found"]);
+    expect(await read(trace.id)).toEqual(trace);
+    expect(await read(other.id)).toEqual(other);
   });
 });

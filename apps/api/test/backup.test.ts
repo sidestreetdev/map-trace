@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { buildBackup, toBackupText } from "@map-trace/core/backup";
@@ -15,9 +15,11 @@ if (!url) throw new Error("TEST_DATABASE_URL is required. Run `make test-api`.")
 
 const MIGRATIONS = path.resolve(import.meta.dirname, "../migrations");
 const FIRST_MIGRATION = "001_traces.sql";
+const SECTION_COLOR_MIGRATION = "007_section_color.sql";
 // The other test files use the default database, and this file needs one before the later migrations.
 const DATABASE = "backup_old_data";
 
+const OLD_DIVIDED = "Old divided field";
 const LONG_NAME = "🌾".repeat(100);
 const RING = [
   [-105, 40],
@@ -50,6 +52,36 @@ async function insertOldTrace(name: string, paths: number[][][], area: number | 
   );
 }
 
+async function insertOldDividedTrace() {
+  await pool.query(
+    `INSERT INTO traces (name, color, geom, dividers, is_closed, distance_m, area_acres)
+     VALUES ($1, '#facc15', ST_SetSRID(ST_GeomFromGeoJSON($2), 4326), ST_SetSRID(ST_GeomFromGeoJSON($3), 4326),
+             true, 100, 1)`,
+    [OLD_DIVIDED, ...[RING, DIVIDER].map((line) => JSON.stringify({ type: "MultiLineString", coordinates: [line] }))],
+  );
+  const halves: [string, number, number][] = [
+    ["West", -105, -104.9996],
+    ["East", -104.9996, -104.9992],
+  ];
+  for (const [name, west, east] of halves) {
+    await pool.query(
+      `INSERT INTO trace_sections (trace_id, name, anchor, geom, area_acres, perimeter_m)
+       SELECT t.id, $2, ST_Centroid(half), half, 0.56, 201
+       FROM traces t, ST_MakeEnvelope($3, 40, $4, 40.0006, 4326) AS half WHERE t.name = $1`,
+      [OLD_DIVIDED, name, west, east],
+    );
+  }
+}
+
+/** A folder with only the migrations that `isIncluded` accepts. */
+async function copyMigrations(isIncluded: (file: string) => boolean): Promise<string> {
+  const folder = await mkdtemp(path.join(tmpdir(), "migrations-"));
+  for (const file of (await readdir(MIGRATIONS)).filter(isIncluded)) {
+    await copyFile(path.join(MIGRATIONS, file), path.join(folder, file));
+  }
+  return folder;
+}
+
 /** What the export button does, but with the answers of the API in this process. */
 async function exportAndRead(): Promise<{ traces: Trace[]; data: TraceImport }> {
   const get = async <T>(address: string) => (await app.inject({ method: "GET", url: address })).json() as T;
@@ -70,12 +102,12 @@ beforeAll(async () => {
   address.pathname = `/${DATABASE}`;
   pool = new pg.Pool({ connectionString: address.href });
 
-  const firstOnly = await mkdtemp(path.join(tmpdir(), "migrations-"));
-  await copyFile(path.join(MIGRATIONS, FIRST_MIGRATION), path.join(firstOnly, FIRST_MIGRATION));
-  await migrate(pool, firstOnly);
+  await migrate(pool, await copyMigrations((file) => file === FIRST_MIGRATION));
   await insertOldTrace("Old field", [RING], 1);
   await insertOldTrace("Old fence", [EXACT_LINE, DIVIDER], null);
   await insertOldTrace(LONG_NAME, [EXACT_LINE], null);
+  await migrate(pool, await copyMigrations((file) => file < SECTION_COLOR_MIGRATION));
+  await insertOldDividedTrace();
   await migrate(pool, MIGRATIONS);
   app = buildApp(pool);
 });
@@ -90,14 +122,27 @@ afterAll(async () => {
 describe("a backup of the HTTP version", () => {
   it("passes the import checks with traces from before colors, groups, and sections", async () => {
     const { traces, data } = await exportAndRead();
-    expect(data.traces.map((t) => t.content.name).sort()).toEqual(
-      ["Old fence", "Old field", LONG_NAME].sort(),
-    );
-    for (const { id, createdAt, updatedAt, content } of data.traces) {
+    const undivided = data.traces.filter((t) => t.content.name !== OLD_DIVIDED);
+    expect(undivided.map((t) => t.content.name).sort()).toEqual(["Old fence", "Old field", LONG_NAME].sort());
+    for (const { id, createdAt, updatedAt, content } of undivided) {
       const saved = traces.find((t) => t.id === id);
       expect({ createdAt, updatedAt }).toEqual({ createdAt: saved?.createdAt, updatedAt: saved?.updatedAt });
       expect(content).toMatchObject({ color: saved?.color, paths: saved?.paths, dividers: [], sections: [] });
     }
+  });
+
+  it("passes the import checks with sections from before the section colors", async () => {
+    const { traces, data } = await exportAndRead();
+    const saved = traces.find((t) => t.name === OLD_DIVIDED);
+    expect(saved?.sections.map((s) => [s.name, s.color])).toEqual([
+      ["West", null],
+      ["East", null],
+    ]);
+    const content = data.traces.find((t) => t.id === saved?.id)?.content;
+    expect(content?.sections.map((s) => [s.name, s.color])).toEqual([
+      ["West", null],
+      ["East", null],
+    ]);
   });
 
   it("passes the import checks with sections that PostGIS calculated", async () => {
@@ -107,12 +152,20 @@ describe("a backup of the HTTP version", () => {
       payload: { name: "Divided", paths: [RING], dividers: [DIVIDER] },
     });
     expect(created.statusCode, created.body).toBe(201);
+    const { id, sections } = created.json() as Trace;
+    const colored = await app.inject({
+      method: "PATCH",
+      url: `/api/traces/${id}/sections/${sections[0]?.id}`,
+      payload: { color: "#123456" },
+    });
+    expect(colored.statusCode, colored.body).toBe(200);
     const { traces, data } = await exportAndRead();
     const saved = traces.find((t) => t.name === "Divided") as Trace;
     const content = data.traces.find((t) => t.id === saved.id)?.content;
-    expect(content?.sections.map((s) => [s.name, s.anchor])).toEqual(
-      saved.sections.map((s) => [s.name, s.anchor]),
+    expect(content?.sections.map((s) => [s.name, s.color, s.anchor])).toEqual(
+      saved.sections.map((s) => [s.name, s.color, s.anchor]),
     );
+    expect(content?.sections.map((s) => s.color)).toEqual(["#123456", null]);
     expect(content?.areaAcres).toBeCloseTo(saved.areaAcres as number, 6);
     expect(content?.distanceM).toBeCloseTo(saved.distanceM, 6);
   });

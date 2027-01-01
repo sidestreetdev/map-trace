@@ -31,6 +31,10 @@ export class UnprocessableError extends Error {
   readonly statusCode = 422;
 }
 
+export class NotFoundError extends Error {
+  readonly statusCode = 404;
+}
+
 // ST_Node splits lines where they meet. The divider rules already put a shared vertex at every meeting point, so
 // this does not move a coordinate. ST_Polygonize then gives one polygon per face.
 const FACES_SQL = `
@@ -84,7 +88,8 @@ async function loadCandidates(
 /**
  * Writes the sections of a trace again from the faces of its ring and dividers. `requested` is the section list from
  * the body. When it is undefined, the stored sections stay the candidates. Each face goes to the oldest candidate whose
- * anchor is in it. A face with no candidate gets a new "Section N". Candidates with no face are deleted.
+ * anchor is in it. A face with no candidate gets a new "Section N". Candidates with no face are deleted. The color of a
+ * stored section does not change.
  */
 export async function syncSections(
   client: pg.PoolClient,

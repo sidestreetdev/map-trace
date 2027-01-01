@@ -9,7 +9,7 @@ import {
 } from "@map-trace/geo";
 import Fastify, { type FastifyInstance } from "fastify";
 import type pg from "pg";
-import { type SectionInput, syncSections, UnprocessableError } from "./sections.ts";
+import { NotFoundError, type SectionInput, syncSections, UnprocessableError } from "./sections.ts";
 
 const point = {
   type: "array",
@@ -68,6 +68,14 @@ const tracePatchBody = {
   },
 } as const;
 
+const sectionPatchBody = {
+  type: "object",
+  required: ["color"],
+  additionalProperties: false,
+  // One list of types, not anyOf: with anyOf, Fastify changes "" to null, and a bad color then resets the section.
+  properties: { color: { ...color, type: ["string", "null"] } },
+} as const;
+
 const groupBody = {
   type: "object",
   required: ["name"],
@@ -79,6 +87,12 @@ const idParams = {
   type: "object",
   required: ["id"],
   properties: { id: { type: "string", format: "uuid" } },
+} as const;
+
+const sectionParams = {
+  type: "object",
+  required: ["id", "sectionId"],
+  properties: { id: uuid, sectionId: uuid },
 } as const;
 
 const summaryBody = {
@@ -122,6 +136,7 @@ interface TraceBody {
 interface SectionDto {
   id: string;
   name: string;
+  color: string | null;
   areaAcres: number;
   perimeterM: number;
   anchor?: [number, number];
@@ -147,14 +162,14 @@ interface TraceRow {
 const COLUMNS =
   "id, name, color, group_id, is_closed, distance_m, area_acres, position, created_at, updated_at";
 const SECTIONS = `COALESCE((
-  SELECT json_agg(json_build_object('id', s.id, 'name', s.name, 'areaAcres', s.area_acres,
+  SELECT json_agg(json_build_object('id', s.id, 'name', s.name, 'color', s.color, 'areaAcres', s.area_acres,
                                     'perimeterM', s.perimeter_m) ORDER BY s.seq)
   FROM trace_sections s WHERE s.trace_id = traces.id), '[]'::json) AS sections`;
 // 15 digits keeps the stored doubles exact, so a closed ring stays closed on the way back, and a divider end stays
 // equal to its ring vertex.
 const WITH_GEOM = `${COLUMNS}, ST_AsGeoJSON(geom, 15) AS geojson, ST_AsGeoJSON(dividers, 15) AS dividers_geojson,
   COALESCE((
-    SELECT json_agg(json_build_object('id', s.id, 'name', s.name, 'areaAcres', s.area_acres,
+    SELECT json_agg(json_build_object('id', s.id, 'name', s.name, 'color', s.color, 'areaAcres', s.area_acres,
                                       'perimeterM', s.perimeter_m,
                                       'anchor', ST_AsGeoJSON(s.anchor, 15)::json -> 'coordinates',
                                       'ring', ST_AsGeoJSON(s.geom, 15)::json -> 'coordinates' -> 0) ORDER BY s.seq)
@@ -403,6 +418,31 @@ export function buildApp(pool: pg.Pool, opts: { logger?: boolean } = {}): Fastif
         if (isForeignKeyError(err)) return reply.code(404).send({ message: "Group not found" });
         throw err;
       }
+    },
+  );
+
+  // A section is a part of the trace, so a change of its color is an edit of the trace and sets updated_at.
+  app.patch<{ Params: { id: string; sectionId: string }; Body: { color: string | null } }>(
+    "/api/traces/:id/sections/:sectionId",
+    { schema: { params: sectionParams, body: sectionPatchBody } },
+    async (req) => {
+      const { id, sectionId } = req.params;
+      const row = await inTransaction(pool, async (client) => {
+        // The trace comes first, the same as in PUT, so the two cannot wait for each other.
+        const trace = await client.query("UPDATE traces SET updated_at = now() WHERE id = $1", [id]);
+        if (!trace.rowCount) throw new NotFoundError("Trace not found");
+        const section = await client.query(
+          "UPDATE trace_sections SET color = $3 WHERE id = $2 AND trace_id = $1",
+          [id, sectionId, req.body.color?.toLowerCase() ?? null],
+        );
+        if (!section.rowCount) throw new NotFoundError("Section not found");
+        const { rows } = await client.query<TraceRow>(
+          `SELECT ${COLUMNS}, ${SECTIONS} FROM traces WHERE id = $1`,
+          [id],
+        );
+        return rows[0] as TraceRow;
+      });
+      return toDto(row);
     },
   );
 
